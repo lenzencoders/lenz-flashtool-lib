@@ -59,6 +59,7 @@ from typing import List
 from ..flashtool import FlashTool, biss_send_hex, generate_hex_line
 from ..flashtool.encoder_control import RESOLUTION_MAP
 from ..utils.termcolors import TermColors
+from ..flashtool.errors import FlashToolError
 from . import (
     BiSSBank,
     biss_commands,
@@ -1433,7 +1434,36 @@ class BiSSCommandLine:
             return
 
         self.ft.select_flashtool_mode(mode)
-        print(f"{TermColors.Green}FlashTool mode set to: {mode}{TermColors.ENDC}")
+        if mode == "ab_uart":
+            print(
+                f"{TermColors.Yellow}"
+                "AB_UART mode selected. Detecting RS485 address..."
+                f"{TermColors.ENDC}"
+            )
+
+            try:
+                address = self.ft.detect_rs485_address()
+
+                print(
+                    f"{TermColors.Green}"
+                    f"RS485 connection established successfully. "
+                    f"Detected address: {address}"
+                    f"{TermColors.ENDC}"
+                )
+
+            except FlashToolError as e:
+                print(
+                    f"{TermColors.Red}"
+                    f"Failed to establish RS485 connection: {e}"
+                    f"{TermColors.ENDC}"
+                )
+                return
+
+        print(
+            f"{TermColors.Green}"
+            f"FlashTool mode set to: {mode}"
+            f"{TermColors.ENDC}"
+        )
 
     def _print_setmode_help(self) -> None:
         """Print help for setmode command."""
