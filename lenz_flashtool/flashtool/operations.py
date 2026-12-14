@@ -66,38 +66,53 @@ START_PAGE = 1
 END_PAGE = 60
 
 
-def biss_send_hex(file_path: str, nonce: Optional[int] = None, pbar: Optional[Any] = None) -> None:
+def biss_send_hex(file_path: str, nonce: Optional[int] = None, pbar: Optional[Any] = None, rs485: bool = False) -> None:
     """Main function for transmitting HEX files to BiSS device.
 
     Args:
         file_path: Path to input HEX file
         nonce: Optional security nonce value
         pbar: Optional progress bar object
+    
+    RS485 behavior:
+        - Bootloader communication always uses ADR1.
+        - Application RS485 address is detected after sending 'run'.
     """
     ft = FlashTool()
-    filename, _ = path.splitext(file_path)
-    logger.info("Input enchexfile: %s", file_path)
-    ft.biss_write_command("reboot2bl")
-    sleep(0.5)
+    try:
+        filename, _ = path.splitext(file_path)
+        logger.info("Input enchexfile: %s", file_path)
+        ft.biss_write_command("reboot2bl")
+        sleep(0.5)
 
-    crc_values, page_numbers, data_records = parse_hex_file(file_path)
-    pages = organize_data_into_pages(data_records)
+        if rs485:
+            ft.select_rs485_address("adr1")
 
-    if not nonce:
-        nonce = get_nonce(filename)
-    logger.info("Nonce: %s", nonce)
+        crc_values, page_numbers, data_records = parse_hex_file(file_path)
+        pages = organize_data_into_pages(data_records)
 
-    ft.biss_set_bank(BiSSBank.BISS_BANK_SERV)
-    ft.biss_write_word(BiSSBank.NONCE_REG_INDEX, nonce)
+        if not nonce:
+            nonce = get_nonce(filename)
+        logger.info("Nonce: %s", nonce)
 
-    ft.send_data_to_device(pages, crc_values, page_numbers, START_PAGE, END_PAGE, pbar)
-    ft.biss_read_flags()
-    sleep(0.2)
-    logger.info('Sending \'run\' command...')
-    ft.biss_write_command("run")
-    sleep(0.4)
-    ft.biss_read_flags()
-    ft.close()
+        ft.biss_set_bank(BiSSBank.BISS_BANK_SERV)
+        ft.biss_write_word(BiSSBank.NONCE_REG_INDEX, nonce)
+
+        ft.send_data_to_device(pages, crc_values, page_numbers, START_PAGE, END_PAGE, pbar)
+        ft.biss_read_flags()
+        sleep(0.2)
+
+        logger.info('Sending \'run\' command...')
+        ft.biss_write_command("run")
+
+        sleep(0.4)
+        if rs485:
+            detected_address = ft.detect_rs485_address()
+            logger.info("Application RS485 address detected: %s", detected_address)
+
+        ft.biss_read_flags()
+    finally:
+        ft.close()
 
 
 def biss_send_dif(file_path: str, pbar: Optional[Any] = None) -> None:

@@ -15,9 +15,10 @@ Author:
 
 import time
 import logging
-from typing import Dict, Literal
+from typing import Dict, Literal, Iterable
 from ..biss import BiSSBank
 from .uart import UartCmd
+from .errors import FlashToolError
 from .hex_utils import generate_hex_line
 
 logger = logging.getLogger(__name__)
@@ -458,3 +459,106 @@ class EncoderControlMixin:
         self._port.reset_output_buffer()
         self._port.write(tx_row)
         self._port.flush()
+
+        self.rs485_address = address
+
+
+    def detect_rs485_address(
+        self,
+        addresses: Iterable[str] = (
+            "adr0", "adr1", "adr2", "adr3",
+            "adr4", "adr5", "adr6", "adr7",
+        ),
+        retries: int = 2,
+    ) -> str:
+        """
+        Automatically detect RS485 encoder address.
+
+        Detection is performed by reading encoder information
+        using biss_read_snum().
+
+        Args:
+            addresses: RS485 addresses to check.
+            retries: Number of attempts for each address.
+
+        Returns:
+            str: Detected RS485 address.
+
+        Raises:
+            FlashToolError: If no encoder is detected.
+            ValueError: If invalid addresses or retries are provided.
+        """
+
+        valid_addresses = {
+            "adr0", "adr1", "adr2", "adr3",
+            "adr4", "adr5", "adr6", "adr7",
+        }
+
+        addresses = tuple(addresses)
+
+        if not addresses:
+            raise ValueError("Address list cannot be empty")
+
+        if any(address not in valid_addresses for address in addresses):
+            raise ValueError(
+                f"Invalid RS485 address. Available: {sorted(valid_addresses)}"
+            )
+
+        if retries < 1:
+            raise ValueError("retries must be >= 1")
+
+        previous_address = getattr(self, "rs485_address", None)
+
+        logger.info("Starting RS485 address detection")
+
+        for address in addresses:
+
+            logger.debug("Checking RS485 address: %s", address)
+
+            self.select_rs485_address(address)
+
+            for attempt in range(1, retries + 1):
+
+                logger.debug(
+                    "Reading encoder information: %s, attempt %d/%d",
+                    address,
+                    attempt,
+                    retries,
+                )
+
+                try:
+                    encoder_data = self.biss_read_snum()
+
+                    if encoder_data is None:
+                        continue
+
+                    bootloader, serial_number, mfg_date, program = encoder_data
+
+                    if not serial_number:
+                        continue
+
+                    self.rs485_address = address
+
+                    logger.info(
+                        "RS485 encoder detected: %s, serial number: %s",
+                        address,
+                        serial_number,
+                    )
+
+                    return address
+
+                except FlashToolError as exc:
+                    logger.debug(
+                        "RS485 address %s failed: %s",
+                        address,
+                        exc,
+                    )
+
+        if previous_address is not None:
+            self.select_rs485_address(previous_address)
+
+        raise FlashToolError(
+            "RS485 encoder not detected. "
+            "No valid encoder response received for addresses: "
+            f"{addresses}"
+        )
