@@ -862,6 +862,7 @@ class BiSSIOMixin:
                       f"{minutes:02d}' "
                       f"{seconds:05.2f}\"")
 
+            sys.stdout.write("\r" + output + " " * 10)
             logger.debug(output)
 
         except ValueError as e:
