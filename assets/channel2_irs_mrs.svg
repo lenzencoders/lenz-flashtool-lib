@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="lenz-wiring" viewBox="0 0 720 311" role="img" aria-labelledby="w-irs-t w-irs-d">
+<title id="w-irs-t">IRS/MRS series encoder to FlashTool channel 2 wiring</title>
+<desc id="w-irs-d">FlashTool pin 6 (VENC2, red) to encoder pin 1 (VCC); FlashTool pin 11 (GND2, black) to encoder pin 2 (GND); FlashTool pin 7 (MAP2, yellow) to encoder pin 3 (MA+); FlashTool pin 1 (MAN2, green) to encoder pin 4 (MA-); FlashTool pin 8 (SLOP2, blue) to encoder pin 5 (SLO+); FlashTool pin 2 (SLON2, white) to encoder pin 6 (SLO-).</desc>
+<style>
+.lenz-wiring{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:14px}
+.lenz-wiring text{fill:var(--lenz-text,#1a1d21)}
+.lenz-wiring .t{font-size:15px;font-weight:600}
+.lenz-wiring .h{font-size:12.5px;font-weight:500;fill:var(--lenz-text-muted,#6b7280)}
+.lenz-wiring .c{fill:var(--lenz-text-muted,#6b7280)}
+.lenz-wiring .p{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;font-weight:600;text-anchor:middle}
+.lenz-wiring .h.p{font-family:inherit;font-weight:500}
+.lenz-wiring .s{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;font-size:13.5px}
+.lenz-wiring .nc{fill:var(--lenz-text-muted,#6b7280);font-weight:400}
+.lenz-wiring .box{fill:var(--lenz-bg,#fff);stroke:var(--lenz-border-strong,#d8dadd)}
+.lenz-wiring .hd{fill:var(--lenz-code-bg,#f6f7f9)}
+.lenz-wiring .ln{stroke:var(--lenz-border-strong,#d8dadd);fill:none}
+.lenz-wiring .e{stroke:var(--lenz-text-muted,#6b7280);stroke-width:5;fill:none;stroke-linejoin:round}
+.lenz-wiring .w{stroke-width:3;fill:none;stroke-linejoin:round}
+.lenz-wiring .sw{stroke:var(--lenz-text-muted,#6b7280)}
+</style>
+<text dy=".35em" class="t" x="1" y="20">FlashTool · Channel 2</text>
+<rect class="box" x="1" y="44" width="280" height="266" rx="6"/>
+<path class="hd" d="M1.5 82V50a5.5 5.5 0 0 1 5.5-5.5H275a5.5 5.5 0 0 1 5.5 5.5V82z"/>
+<path class="ln" d="M1 82H281M1 120H281M1 158H281M1 196H281M1 234H281M1 272H281M129 44V310M225 44V310"/>
+<text dy=".35em" class="h" x="15" y="63">Wire</text>
+<text dy=".35em" class="h" x="143" y="63">Signal</text>
+<text dy=".35em" class="h p" x="253" y="63">Pin</text>
+<text dy=".35em" class="t" x="509" y="20">IRS/MRS series encoder</text>
+<rect class="box" x="509" y="44" width="210" height="266" rx="6"/>
+<path class="hd" d="M509.5 82V50a5.5 5.5 0 0 1 5.5-5.5H713a5.5 5.5 0 0 1 5.5 5.5V82z"/>
+<path class="ln" d="M509 82H719M509 120H719M509 158H719M509 196H719M509 234H719M509 272H719M565 44V310"/>
+<text dy=".35em" class="h p" x="537" y="63">Pin</text>
+<text dy=".35em" class="h" x="579" y="63">Signal</text>
+<path class="w" stroke="#dc2626" d="M281 101H509"/>
+<path class="e" d="M281 139H509"/>
+<path class="w" stroke="#1a1d21" d="M281 139H509"/>
+<path class="w" stroke="#facc15" d="M281 177H509"/>
+<path class="w" stroke="#16a34a" d="M281 215H509"/>
+<path class="w" stroke="#2563eb" d="M281 253H509"/>
+<path class="e" d="M281 291H509"/>
+<path class="w" stroke="#ffffff" d="M281 291H509"/>
+<circle cx="21" cy="101" r="6" fill="#dc2626"/>
+<text dy=".35em" x="37" y="101">Red <tspan class="c">RD</tspan></text>
+<text dy=".35em" class="s" x="143" y="101">VENC2</text>
+<text dy=".35em" class="p" x="253" y="101">6</text>
+<circle class="sw" cx="21" cy="139" r="6" fill="#1a1d21"/>
+<text dy=".35em" x="37" y="139">Black <tspan class="c">BK</tspan></text>
+<text dy=".35em" class="s" x="143" y="139">GND2</text>
+<text dy=".35em" class="p" x="253" y="139">11</text>
+<circle cx="21" cy="177" r="6" fill="#facc15"/>
+<text dy=".35em" x="37" y="177">Yellow <tspan class="c">YE</tspan></text>
+<text dy=".35em" class="s" x="143" y="177">MAP2</text>
+<text dy=".35em" class="p" x="253" y="177">7</text>
+<circle cx="21" cy="215" r="6" fill="#16a34a"/>
+<text dy=".35em" x="37" y="215">Green <tspan class="c">GN</tspan></text>
+<text dy=".35em" class="s" x="143" y="215">MAN2</text>
+<text dy=".35em" class="p" x="253" y="215">1</text>
+<circle cx="21" cy="253" r="6" fill="#2563eb"/>
+<text dy=".35em" x="37" y="253">Blue <tspan class="c">BU</tspan></text>
+<text dy=".35em" class="s" x="143" y="253">SLOP2</text>
+<text dy=".35em" class="p" x="253" y="253">8</text>
+<circle class="sw" cx="21" cy="291" r="6" fill="#ffffff"/>
+<text dy=".35em" x="37" y="291">White <tspan class="c">WH</tspan></text>
+<text dy=".35em" class="s" x="143" y="291">SLON2</text>
+<text dy=".35em" class="p" x="253" y="291">2</text>
+<text dy=".35em" class="p" x="537" y="101">1</text>
+<text dy=".35em" class="s" x="579" y="101">VCC</text>
+<text dy=".35em" class="p" x="537" y="139">2</text>
+<text dy=".35em" class="s" x="579" y="139">GND</text>
+<text dy=".35em" class="p" x="537" y="177">3</text>
+<text dy=".35em" class="s" x="579" y="177">MA+</text>
+<text dy=".35em" class="p" x="537" y="215">4</text>
+<text dy=".35em" class="s" x="579" y="215">MA-</text>
+<text dy=".35em" class="p" x="537" y="253">5</text>
+<text dy=".35em" class="s" x="579" y="253">SLO+</text>
+<text dy=".35em" class="p" x="537" y="291">6</text>
+<text dy=".35em" class="s" x="579" y="291">SLO-</text>
+</svg>
