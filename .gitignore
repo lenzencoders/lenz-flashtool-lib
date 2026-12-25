@@ -14,3 +14,5 @@ _bak/
 update_version.py
 .flake8
 .github
+.vscode/
+.DS_Store

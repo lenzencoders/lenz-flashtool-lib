@@ -43,7 +43,7 @@ Quick Start
 
 To get started, 
 
-- connect LENZ FlashTool device and an encoder, 
+- connect LENZ FlashTool device and an encoder (see :ref:`connecting-an-encoder`), 
 - install XR21V1410 USB-UART driver, 
 - install the library 
 - and try a simple reading command:

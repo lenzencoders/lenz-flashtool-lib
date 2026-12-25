@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="lenz-wiring" viewBox="0 0 720 311" role="img" aria-labelledby="w-ref-t w-ref-d">
+<title id="w-ref-t">Reference encoder to FlashTool channel 1 wiring</title>
+<desc id="w-ref-d">FlashTool pin 5 (VENC1, red) to encoder VCC; FlashTool pin 15 (GND1, black) to encoder GND; FlashTool pin 9 (MAP1, yellow) to encoder MA+; FlashTool pin 3 (MAN1, green) to encoder MA-; FlashTool pin 10 (SLOP1, blue) to encoder SLO+; FlashTool pin 4 (SLON1, white) to encoder SLO-.</desc>
+<style>
+.lenz-wiring{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:14px}
+.lenz-wiring text{fill:var(--lenz-text,#1a1d21)}
+.lenz-wiring .t{font-size:15px;font-weight:600}
+.lenz-wiring .h{font-size:12.5px;font-weight:500;fill:var(--lenz-text-muted,#6b7280)}
+.lenz-wiring .c{fill:var(--lenz-text-muted,#6b7280)}
+.lenz-wiring .p{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;font-weight:600;text-anchor:middle}
+.lenz-wiring .h.p{font-family:inherit;font-weight:500}
+.lenz-wiring .s{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;font-size:13.5px}
+.lenz-wiring .nc{fill:var(--lenz-text-muted,#6b7280);font-weight:400}
+.lenz-wiring .box{fill:var(--lenz-bg,#fff);stroke:var(--lenz-border-strong,#d8dadd)}
+.lenz-wiring .hd{fill:var(--lenz-code-bg,#f6f7f9)}
+.lenz-wiring .ln{stroke:var(--lenz-border-strong,#d8dadd);fill:none}
+.lenz-wiring .e{stroke:var(--lenz-text-muted,#6b7280);stroke-width:5;fill:none;stroke-linejoin:round}
+.lenz-wiring .w{stroke-width:3;fill:none;stroke-linejoin:round}
+.lenz-wiring .sw{stroke:var(--lenz-text-muted,#6b7280)}
+</style>
+<text dy=".35em" class="t" x="1" y="20">FlashTool · Channel 1</text>
+<rect class="box" x="1" y="44" width="280" height="266" rx="6"/>
+<path class="hd" d="M1.5 82V50a5.5 5.5 0 0 1 5.5-5.5H275a5.5 5.5 0 0 1 5.5 5.5V82z"/>
+<path class="ln" d="M1 82H281M1 120H281M1 158H281M1 196H281M1 234H281M1 272H281M129 44V310M225 44V310"/>
+<text dy=".35em" class="h" x="15" y="63">Wire</text>
+<text dy=".35em" class="h" x="143" y="63">Signal</text>
+<text dy=".35em" class="h p" x="253" y="63">Pin</text>
+<text dy=".35em" class="t" x="509" y="20">Reference encoder</text>
+<rect class="box" x="509" y="44" width="210" height="266" rx="6"/>
+<path class="hd" d="M509.5 82V50a5.5 5.5 0 0 1 5.5-5.5H713a5.5 5.5 0 0 1 5.5 5.5V82z"/>
+<path class="ln" d="M509 82H719M509 120H719M509 158H719M509 196H719M509 234H719M509 272H719"/>
+<text dy=".35em" class="h" x="523" y="63">Signal</text>
+<path class="w" stroke="#dc2626" d="M281 101H509"/>
+<path class="e" d="M281 139H509"/>
+<path class="w" stroke="#1a1d21" d="M281 139H509"/>
+<path class="w" stroke="#facc15" d="M281 177H509"/>
+<path class="w" stroke="#16a34a" d="M281 215H509"/>
+<path class="w" stroke="#2563eb" d="M281 253H509"/>
+<path class="e" d="M281 291H509"/>
+<path class="w" stroke="#ffffff" d="M281 291H509"/>
+<circle cx="21" cy="101" r="6" fill="#dc2626"/>
+<text dy=".35em" x="37" y="101">Red <tspan class="c">RD</tspan></text>
+<text dy=".35em" class="s" x="143" y="101">VENC1</text>
+<text dy=".35em" class="p" x="253" y="101">5</text>
+<circle class="sw" cx="21" cy="139" r="6" fill="#1a1d21"/>
+<text dy=".35em" x="37" y="139">Black <tspan class="c">BK</tspan></text>
+<text dy=".35em" class="s" x="143" y="139">GND1</text>
+<text dy=".35em" class="p" x="253" y="139">15</text>
+<circle cx="21" cy="177" r="6" fill="#facc15"/>
+<text dy=".35em" x="37" y="177">Yellow <tspan class="c">YE</tspan></text>
+<text dy=".35em" class="s" x="143" y="177">MAP1</text>
+<text dy=".35em" class="p" x="253" y="177">9</text>
+<circle cx="21" cy="215" r="6" fill="#16a34a"/>
+<text dy=".35em" x="37" y="215">Green <tspan class="c">GN</tspan></text>
+<text dy=".35em" class="s" x="143" y="215">MAN1</text>
+<text dy=".35em" class="p" x="253" y="215">3</text>
+<circle cx="21" cy="253" r="6" fill="#2563eb"/>
+<text dy=".35em" x="37" y="253">Blue <tspan class="c">BU</tspan></text>
+<text dy=".35em" class="s" x="143" y="253">SLOP1</text>
+<text dy=".35em" class="p" x="253" y="253">10</text>
+<circle class="sw" cx="21" cy="291" r="6" fill="#ffffff"/>
+<text dy=".35em" x="37" y="291">White <tspan class="c">WH</tspan></text>
+<text dy=".35em" class="s" x="143" y="291">SLON1</text>
+<text dy=".35em" class="p" x="253" y="291">4</text>
+<text dy=".35em" class="s" x="523" y="101">VCC</text>
+<text dy=".35em" class="s" x="523" y="139">GND</text>
+<text dy=".35em" class="s" x="523" y="177">MA+</text>
+<text dy=".35em" class="s" x="523" y="215">MA-</text>
+<text dy=".35em" class="s" x="523" y="253">SLO+</text>
+<text dy=".35em" class="s" x="523" y="291">SLO-</text>
+</svg>

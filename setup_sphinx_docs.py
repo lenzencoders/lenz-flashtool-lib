@@ -1019,6 +1019,40 @@ html[data-theme="dark"] {
     --pst-color-table-row-zebra-high-bg: var(--lenz-bg);
     --pst-color-table-row-zebra-low-bg: var(--lenz-bg);
 }
+
+/* --------------------------------------------------------------------------
+ * Hardware figures: connector picture and wiring diagrams
+ * -------------------------------------------------------------------------- */
+
+figure.lenz-figure {
+    margin: 1.5rem 0 2rem;
+    padding: 2rem 1.5rem 1rem;
+    border: 1px solid var(--lenz-border-strong);
+    border-radius: 6px;
+    background: var(--lenz-surface);
+}
+
+html[data-theme] .bd-content figure.lenz-figure img {
+    max-width: 100%;
+    height: auto;
+    background: transparent;
+    filter: none;
+}
+
+figure.lenz-figure figcaption p {
+    margin: 0.75rem 0 0;
+    font-size: 0.875rem;
+    color: var(--lenz-text-muted);
+}
+
+svg.lenz-wiring,
+svg.lenz-pinout {
+    display: block;
+    width: 100%;
+    max-width: 720px;
+    height: auto;
+    margin: 1.5rem 0 2rem;
+}
 """
     with open(os.path.join(static_dir, "custom.css"), "w") as f:
         f.write(custom_css)
@@ -1056,6 +1090,14 @@ html[data-theme="dark"] {
             print(f"Copied {file} from source_docs to {static_dir}")
         else:
             print(f"Warning: {file} not found in source_docs. Skipping copy.")
+
+    # Copy pictures referenced by the static pages from assets/ to docs/images
+    images_dir = os.path.join(docs_dir, "images")
+    os.makedirs(images_dir, exist_ok=True)
+    for file in sorted(os.listdir("assets")) if os.path.isdir("assets") else []:
+        if file.endswith((".png", ".svg")):
+            shutil.copy2(os.path.join("assets", file), os.path.join(images_dir, file))
+            print(f"Copied {file} from assets to {images_dir}")
 
     # Create source_docs directory for static .rst files
     source_dir = "source_docs"
@@ -1362,7 +1404,7 @@ if __name__ == "__main__":
     setup_sphinx_project(
         project_name="lenz-flashtool",
         author="LENZ Encoders",
-        version="0.2.0",
+        version="0.2.5",
         module_name="lenz_flashtool",
         submodules=["flashtool", "biss", "encproc", "utils", "testing", "cli"]
     )
