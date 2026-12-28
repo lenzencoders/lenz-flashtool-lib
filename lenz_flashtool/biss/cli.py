@@ -500,6 +500,8 @@ class BiSSCommandLine:
         print("                             Example: angleloop 0.05")
         print("  dump                     - Read and decode fixed-address registers (0x40-0x7F) with color map")
         print("  dump <bank>              - Read and decode bank (0-37) calibration page + fixed registers")
+        print("  server [--demo]          - Show all encoder parameters in a local web page")
+        print("                             --demo uses a simulated encoder; server --help lists all options")
         print("\nAdvanced Operation:")
         print("  hex <addr> <cmd> <data>  - Send custom hexadecimal FlashTool command sequence")
         print("                             Format: <target_addr> <command_byte> <data_bytes...>")
@@ -1883,7 +1885,12 @@ def main():
     """
     import lenz_flashtool as lenz
     import argparse
-    
+
+    if sys.argv[1:2] == ['server']:
+        # The web page has its own options, and must start without a FlashTool
+        from ..webapp import main as server_main
+        sys.exit(server_main(sys.argv[2:]))
+
     parser = argparse.ArgumentParser(description='BiSS Encoder CLI', formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('command', nargs='?', help='Command to execute')
     parser.add_argument('args', nargs='*', help='Command arguments')

@@ -38,6 +38,7 @@ Author:
     LENZ ENCODERS, 2020-2025
 '''
 from enum import IntEnum
+from typing import NamedTuple, Tuple
 
 
 class BiSSBank(IntEnum):
@@ -183,3 +184,41 @@ class BiSSBank(IntEnum):
 
     FIXED_BANK_SIZE = 64
     """int: Fixed bank size in bytes."""
+
+
+class FixedReg(NamedTuple):
+    """One field of the fixed-address register region (0x40-0x7F)."""
+
+    addr: int
+    size: int
+    name: str
+
+
+FIXED_REGISTERS: Tuple[FixedReg, ...] = (
+    FixedReg(0x40, 1, "BankSelect"),
+    FixedReg(0x41, 1, "EDSBankNum"),
+    FixedReg(0x42, 2, "ProfileID"),
+    FixedReg(0x44, 4, "SerialNum"),
+    FixedReg(0x48, 2, "CMD"),
+    FixedReg(0x4A, 2, "EncoderState"),
+    FixedReg(0x4C, 1, "EncoderTemp"),
+    FixedReg(0x4D, 1, "ExternalTemp"),
+    FixedReg(0x4E, 2, "Vcc"),
+    FixedReg(0x50, 4, "FirstHarm"),
+    FixedReg(0x54, 4, "OutCfg"),
+    FixedReg(0x58, 2, "SignalAmp"),
+    FixedReg(0x5A, 1, "CalPhase"),
+    FixedReg(0x5B, 1, "ExcPhase"),
+    FixedReg(0x5C, 4, "CalParams"),
+    FixedReg(0x60, 1, "(Reserved)"),
+    FixedReg(0x61, 1, "CommandState"),
+    FixedReg(0x62, 2, "ErrorFlags"),
+    FixedReg(0x64, 8, "(Reserved)"),
+    FixedReg(0x6C, 4, "BootloaderVer"),
+    FixedReg(0x70, 4, "ProgramVer"),
+    FixedReg(0x74, 4, "ProdDate"),
+    FixedReg(0x78, 6, "DevID"),
+    FixedReg(0x7E, 2, "MfrID"),
+)
+"""Layout of the fixed-address registers for encoder firmware 1.14 and later, without gaps.
+Multi-byte numbers are little-endian, except ``ProdDate``, which is big-endian."""

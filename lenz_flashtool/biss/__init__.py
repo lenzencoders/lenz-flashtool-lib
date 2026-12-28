@@ -27,6 +27,8 @@ from .commands import (
 from .crc import biss_crc6_calc
 from .registers import (
     BiSSBank,
+    FixedReg,
+    FIXED_REGISTERS,
 )
 from .encoder_state import (
     SetupLock,
@@ -52,6 +54,8 @@ __all__ = [
     'biss_crc6_calc',
 
     'BiSSBank',
+    'FixedReg',
+    'FIXED_REGISTERS',
 
     'SetupLock',
     'FlashLock',

@@ -55,6 +55,7 @@ _lenz-flashtool-cli() {
         'dump:Decode fixed registers (0x40-0x7F); optional bank 0-37'
         'hex:Send a custom hex FlashTool command sequence'
         'sendhexfile:Send a hex file to the encoder'
+        'server:Show all encoder parameters in a local web page'
     )
 
     _arguments -C \

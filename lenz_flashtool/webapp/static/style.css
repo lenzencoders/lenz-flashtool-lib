@@ -1,0 +1,117 @@
+:root { color-scheme: light; --blue: #0a4fa8; --deep: #083f88; --ink: #14171a; --mid: #5d646c; --faint: #757c84; --rule: #d5d9dd; --hair: #e8ebed; --mark: #ffe45c; --bad: #c8201c; --number: "DIN Alternate", "Barlow", "Helvetica Neue", Arial, sans-serif }
+* { box-sizing: border-box; min-width: 0 }
+[hidden] { display: none !important }
+body { margin: 0; min-height: 100vh; display: grid; grid-template-columns: clamp(360px, 29vw, 500px) 1fr; background: #fff; color: var(--ink); font: 14px/1.35 "Helvetica Neue", Arial, sans-serif; font-variant-numeric: tabular-nums }
+h2 { font-size: 16px; margin: 0 0 7px }
+h2 small { font-weight: 400; font-size: 13px; color: var(--mid); margin-left: 6px }
+p, dl, dd, ol { margin: 0; padding: 0 }
+
+/* Position panel */
+aside { background: var(--blue); color: #fff; padding: 26px 30px 16px; display: flex; flex-direction: column }
+.who { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px }
+.who b { display: block; font: 700 40px/1 var(--number); overflow-wrap: anywhere }
+.who span { display: block; margin-top: 5px }
+.who div + div { text-align: right }
+.who div + div b { font-size: 23px }
+#ring { display: block; width: calc(100% + 36px); max-width: clamp(300px, 40vh, 476px); margin: 16px -18px 12px; align-self: center; font-family: var(--number) }
+#ring.stopped .live { opacity: .35 }
+aside dt { font-size: 13px }
+aside dd { font: 700 21px/1.2 var(--number) }
+aside dl { border-top: 1px solid #ffffff66; padding-top: 12px; display: grid }
+.frame { grid-template-columns: 1.5fr 1fr 1fr 1.2fr }
+.power { grid-template-columns: 1fr 1fr; gap: 16px 26px; margin-top: 18px }
+.power dd { font-size: 34px; line-height: 1.05 }
+.power dd small { font-size: 18px; margin-left: 4px }
+.power dd.note { font: 13px/1.35 "Helvetica Neue", Arial, sans-serif; margin-top: 2px }
+#graph { flex: 1; display: flex; flex-direction: column; margin: 18px 0 0; padding-top: 10px; border-top: 1px solid #ffffff66; font-size: 13px }
+#graph.stopped svg { opacity: .35 }
+#graph figcaption { display: flex; justify-content: space-between; margin-bottom: 6px }
+#graph div { flex: 1; position: relative; min-height: 120px; max-height: 15vh }
+#graph svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: #fff; font-size: 12px }
+
+/* Header and messages */
+main { display: flex; flex-direction: column }
+header { display: flex; align-items: center; gap: 12px; padding: 15px 30px; border-bottom: 1px solid var(--rule) }
+header p { flex: 1 }
+header span { display: block; font-size: 13px; color: var(--mid) }
+button { font: 500 14px "Helvetica Neue", Arial, sans-serif; min-height: 36px; padding: 0 15px; border: 1px solid #aab1b8; border-radius: 3px; background: #fff; color: var(--ink); cursor: pointer }
+button.primary { background: var(--ink); border-color: var(--ink); color: #fff }
+button:disabled { opacity: .5; cursor: default }
+button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
+#channels { display: flex }
+#channels button + button { margin-left: -1px }
+#channels button:first-child { border-radius: 3px 0 0 3px }
+#channels button:last-child { border-radius: 0 3px 3px 0 }
+#channels [aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: #fff }
+#demo { padding: 9px 30px; background: var(--mark); font-weight: 500 }
+#problem { margin: 20px 30px 0; padding: 12px 16px; border: 2px solid var(--bad); font-size: 16px }
+#problem small { display: block; margin-top: 4px; font-size: 13px; color: var(--mid) }
+
+/* Parameters */
+#values { flex: 1; display: flex; flex-direction: column }
+#values.old .columns, #values.old footer { opacity: .45 }
+.columns { flex: 1; display: grid; grid-template-columns: 1.02fr 1.12fr 1.06fr }
+.columns > div { padding: 20px 26px; border-right: 1px solid var(--rule); display: flex; flex-direction: column; gap: 26px }
+.columns > div:first-child { padding-left: 30px }
+.columns > div:last-child { border: 0; padding-right: 30px }
+table { border-collapse: collapse; width: 100% }
+td, th { padding: 4.6px 0; border-top: 1px solid var(--hair); text-align: left; vertical-align: baseline; font-weight: 400 }
+tr:first-child > * { border-top-color: var(--ink) }
+.pick th { width: 43%; color: var(--mid) }
+.pick td { font-weight: 700; overflow-wrap: anywhere }
+.pick td:last-child { width: 44px; text-align: right; font-weight: 400; font-size: 13px; color: var(--faint) }
+.pick { cursor: pointer }
+.pick:hover > * { background: #f1f3f4 }
+.pick button { all: unset; cursor: pointer }
+.pick button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
+.pick.marked > * { background: var(--mark); color: var(--ink) }
+#state td, #state th { padding: 4px 0 }
+#state th { width: 36%; color: var(--mid) }
+#state span { display: inline-block; margin-right: 12px; color: var(--faint) }
+#state .on { color: var(--ink); font-weight: 700; border-bottom: 2px solid }
+#flags { list-style: none; columns: 2; column-gap: 24px; border-top: 1px solid var(--ink) }
+#flags li { break-inside: avoid; display: flex; gap: 9px; padding: 4.4px 0; border-bottom: 1px solid var(--hair); color: var(--mid) }
+#flags i { font-style: normal; width: 17px; text-align: right; font-size: 13px }
+#flags .on { color: var(--bad); font-weight: 700 }
+#bank-note { color: var(--mid) }
+#amplitude { display: grid; grid-template-columns: 34px 1fr; row-gap: 12px; align-items: center; border-top: 1px solid var(--ink); padding-top: 12px }
+.numbers td, .numbers th { text-align: right; padding: 4.4px 0 }
+.numbers tr:first-child th, .numbers th { color: var(--mid); font-size: 13px }
+.numbers tr > :first-child { text-align: left }
+.harmonics { display: grid; grid-template-columns: 130px 1fr; gap: 16px; align-items: center; border-top: 1px solid var(--ink); padding-top: 8px }
+#harmonics tr:first-child > * { border-top: 0 }
+#harmonics .h0 { color: #0a4fa8 } #harmonics .h1 { color: #14171a } #harmonics .h2 { color: #a34a00 } #harmonics .h3 { color: #5d646c }
+#harmonics tr + tr th { font-size: 14px; font-weight: 700 }
+
+/* Register bytes */
+footer { background: #f1f3f4; border-top: 1px solid var(--rule); padding: 15px 30px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 44px }
+footer p { grid-column: 1 / -1; font-size: 13px; color: var(--mid) }
+.hex { display: grid; grid-template-columns: 46px repeat(16, 1fr); font: 14px/23px Menlo, Consolas, monospace; text-align: center }
+.hex b { font-weight: 400; color: var(--mid); text-align: left }
+.hex .zero { color: #9aa1a8 }
+.hex .marked { background: var(--mark); color: var(--ink) }
+
+@media (max-width: 1500px) {
+  .columns { grid-template-columns: 1fr 1fr }
+  .columns > div:nth-child(2) { border: 0; padding-right: 30px }
+  .columns > div:last-child { grid-column: 1 / -1; border-top: 1px solid var(--rule); padding-left: 30px; display: grid; grid-template-columns: 1fr 1fr; gap: 26px 52px }
+  .columns > div:last-child section:nth-child(2) { grid-column: 2; grid-row: 1 / 3 }
+  footer { grid-template-columns: 1fr }
+}
+@media (max-width: 1050px) {
+  body { display: block }
+  aside { padding: 20px 18px }
+  .columns, .columns > div:last-child { display: block }
+  .columns > div, .columns > div:nth-child(n) { padding: 18px; border: 0 }
+  .columns section + section { margin-top: 26px }
+  header, footer, #demo { padding-left: 18px; padding-right: 18px }
+  #problem { margin: 18px 18px 0 }
+}
+@media (max-width: 520px) {
+  header { flex-wrap: wrap }
+  header p { flex-basis: 100% }
+  button { min-height: 44px }
+  .hex { font-size: 11px; grid-template-columns: 34px repeat(16, 1fr) }
+  .harmonics { grid-template-columns: 1fr }
+  #polar { max-width: 160px }
+}

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>LENZ encoder</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside>
+  <div class="who">
+    <div><b id="device">Encoder</b><span id="serial">Not read yet</span></div>
+    <div><b id="resolution"></b><span id="direction"></span></div>
+  </div>
+  <svg id="ring" viewBox="-238 -238 476 476" role="img" aria-label="Shaft angle"></svg>
+  <dl class="frame">
+    <div><dt>Raw count</dt><dd id="raw">–</dd></div>
+    <div><dt>nE</dt><dd id="n-error">–</dd></div>
+    <div><dt>nW</dt><dd id="n-warning">–</dd></div>
+    <div><dt>CRC</dt><dd id="crc">–</dd></div>
+  </dl>
+  <dl class="power">
+    <div><dt>Supply</dt><dd id="supply">–</dd><dd class="note">measured by the encoder</dd></div>
+    <div><dt>Current</dt><dd id="current">–</dd><dd class="note" id="current-note">measured by the FlashTool</dd></div>
+    <div><dt>Encoder temperature</dt><dd id="temperature">–</dd></div>
+    <div><dt>External temperature</dt><dd id="external">–</dd></div>
+  </dl>
+  <figure id="graph">
+    <figcaption><span>Angle by reading number</span><span id="graph-value"></span></figcaption>
+    <div><svg id="graph-plot" role="img" aria-label="Angle of the latest readings"></svg></div>
+  </figure>
+</aside>
+<main>
+  <header>
+    <p><b id="port">LENZ FlashTool</b><span id="status" role="status">Reading</span></p>
+    <div id="channels" role="group" aria-label="Encoder channel">
+      <button data-channel="1" aria-pressed="false">Channel 1</button>
+      <button data-channel="2" aria-pressed="false">Channel 2</button>
+    </div>
+    <button id="export" disabled>Export</button>
+    <button id="read" class="primary">Read again</button>
+  </header>
+  <p id="demo" hidden>Simulated encoder. These values do not come from hardware.</p>
+  <div id="problem" role="alert" hidden></div>
+  <div id="values" hidden>
+    <div class="columns">
+      <div>
+        <section><h2>Identity</h2><table id="identity"></table></section>
+        <section><h2>Output and signal</h2><table id="output"></table></section>
+      </div>
+      <div>
+        <section><h2>Encoder state <small id="state-code"></small></h2><table id="state"></table></section>
+        <section><h2>Error flags <small id="flags-code"></small></h2><ol id="flags"></ol></section>
+        <section><h2>Command</h2><table id="command"></table></section>
+      </div>
+      <div>
+        <section id="amplitude-section"><h2>Amplitude calibration</h2><div id="amplitude"></div></section>
+        <section id="coarse-section"><h2>Coarse offsets</h2><table id="coarse" class="numbers"></table></section>
+        <section id="harmonics-section"><h2>Fine harmonics</h2>
+          <div class="harmonics"><svg id="polar" viewBox="-64 -64 128 128" aria-hidden="true"></svg><table id="harmonics" class="numbers"></table></div>
+        </section>
+        <p id="bank-note">The rest of bank 0 is not decoded for this encoder model. Its bytes are at the bottom of the page.</p>
+      </div>
+    </div>
+    <footer>
+      <section><h2>Fixed registers <small>0x40 to 0x7F</small></h2><div class="hex" id="fixed-bytes"></div></section>
+      <section><h2>Bank 0 <small>0x00 to 0x3F</small></h2><div class="hex" id="bank-bytes"></div></section>
+      <p>Select a parameter to mark its bytes.</p>
+    </footer>
+  </div>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
