@@ -49,15 +49,15 @@ class EncoderControlMixin:
         Configures encoder resolution and rotation direction, persists to flash, and power-cycles.
 
         Writes the REV_RES register (``BiSSBank.REV_RES_REG_INDEX``, 0x54) with the
-        requested HystRes / CvCfg combination and runs the full
-        ``unlocksetup → unlockflash → write → saveflash → power_cycle`` sequence
+        requested HystRes / CvCfg combination, keeps the stored zero offset, and runs the full
+        ``read → unlocksetup → unlockflash → write → saveflash → power_cycle`` sequence
         so the new configuration is active on return.
 
         Register layout (32-bit word):
             bits 31:28 — reserved (0)
             bits 27:25 — HystRes (resolution code)
             bit  24    — CvCfg: 0 = CW-increasing, 1 = CCW-increasing
-            bits 23:0  — OutDif (written as 0)
+            bits 23:0  — OutDif, the zero offset (kept as it is)
 
         Args:
             bits: Resolution in bits. Accepted: 17, 18, 19, 20, 21, 22, 23, 24. Defaults to 24.
@@ -81,7 +81,9 @@ class EncoderControlMixin:
 
         hyst_res = _BITS_TO_HYST_RES[bits]
         cv_cfg = 0 if direction == "CW" else 1
-        value = (hyst_res << 25) | (cv_cfg << 24)
+        current = int.from_bytes(bytes(self.biss_addr_read(BiSSBank.REV_RES_REG_INDEX, 4)), 'little')
+        zero_offset = current & 0xFFFFFF
+        value = (hyst_res << 25) | (cv_cfg << 24) | zero_offset
 
         logger.info(
             "Setting encoder: %d-bit %s (REV_RES = 0x%08X)",
@@ -90,7 +92,8 @@ class EncoderControlMixin:
 
         self.biss_write_command('unlocksetup')
         self.biss_write_command('unlockflash')
-        self.biss_write_word(BiSSBank.REV_RES_REG_INDEX, value)
+        # Always 4 bytes: a plain int would be shortened if its value is small
+        self.biss_write_word(BiSSBank.REV_RES_REG_INDEX, bytearray(value.to_bytes(4, 'little')))
         self.biss_write_command('saveflash')
         time.sleep(0.2)
         self.encoder_power_cycle()
