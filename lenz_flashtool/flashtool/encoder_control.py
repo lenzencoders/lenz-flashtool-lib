@@ -26,14 +26,14 @@ logger = logging.getLogger(__name__)
 
 RESOLUTION_MAP: Dict[int, str] = {
     0: "17-bit", 1: "18-bit", 2: "19-bit", 3: "20-bit",
-    4: "18-bit", 5: "22-bit", 6: "23-bit", 7: "24-bit",
+    4: "21-bit", 5: "22-bit", 6: "23-bit", 7: "24-bit",
 }
 """REV_RES HystRes field (bits 27:25) code → resolution label. Used by
 ``FlashTool.set_resolution_and_direction`` and the CLI register-dump decoder."""
 
 
 _BITS_TO_HYST_RES: Dict[int, int] = {
-    17: 0, 18: 1, 19: 2, 20: 3, 22: 5, 23: 6, 24: 7,
+    17: 0, 18: 1, 19: 2, 20: 3, 21: 4, 22: 5, 23: 6, 24: 7,
 }
 
 
@@ -60,7 +60,7 @@ class EncoderControlMixin:
             bits 23:0  — OutDif (written as 0)
 
         Args:
-            bits: Resolution in bits. Accepted: 17, 18, 19, 20, 22, 23, 24. Defaults to 24.
+            bits: Resolution in bits. Accepted: 17, 18, 19, 20, 21, 22, 23, 24. Defaults to 24.
             direction: "CW" (default) or "CCW".
 
         Raises:
