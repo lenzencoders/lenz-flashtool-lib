@@ -18,7 +18,7 @@ Author:
 # |_____|_____|_| \_/____|  |_____|_| \_|\____\___/|____/|_____|_| \_|____/
 # '''
 
-from .utils import plot, plot2, TermColors
+from .utils import plot, plot2, print_banner, TermColors
 from .biss import (
     ERROR_FLAGS, BISS_COMMANDSTATE, biss_commands, BiSSBank,
     SetupLock, FlashLock, Zeroing, ClearDifLUT, AmplitudeCalibration,
@@ -96,6 +96,7 @@ __all__ = [
     'send_hex_irs_enc',
     'plot',
     'plot2',
+    'print_banner',
     'TermColors',
     'dif2hex',
     'prep_hex',
@@ -105,5 +106,5 @@ __all__ = [
     'connect_and_enter_fw'
 ]
 
-__version__ = "0.2.0"
+__version__ = "0.2.5"
 __author__ = "LENZ ENCODERS"

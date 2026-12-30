@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lenz-flashtool"
-version = "0.2.5"
+dynamic = ["version"]  # from lenz_flashtool/__init__.py, see [tool.hatch.version]
 description = "FlashTool library for BiSS C Firmware Update and Calibration by LENZ Encoders"
 readme = "README.md"
 authors = [{name = "LENZ ENCODERS", email = "devs@lenzencoders.com"}]
@@ -66,6 +66,7 @@ pythonpath = ["."]
 [tool.hatch.build]
 include = [
     "lenz_flashtool/**/*.py",
+    "lenz_flashtool/webapp/static/*",
 ]
 exclude = [
     "**/__pycache__",
