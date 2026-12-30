@@ -40,8 +40,11 @@ _SETTLE_TIME = 0.01  # the FlashTool ignores a channel selection while it is sti
 _WRITE_TIME = 0.05  # the encoder takes a new setting or command within a few milliseconds
 _MODE_TIME = 0.05  # these two are the delays of the FlashTool class
 _POWER_OFF_TIME = 0.1
+_CYCLE_TIME = 0.01  # the delay of enter_bl_biss_encoder
 _START_TIME = 0.3  # an SIB080 answers 0.04 s after power-on
 _BOOTLOADER_TIME = 0.05  # the bootloader answers after 0.005 s
+_POWER_OFF = {1: UartCmd.CMD_CH1_POWER_OFF, 2: UartCmd.CMD_POWER_OFF}  # for each channel
+_POWER_ON = {1: UartCmd.CMD_CH1_POWER_ON, 2: UartCmd.CMD_POWER_ON}
 
 
 class ReadError(Exception):
@@ -149,12 +152,18 @@ class EncoderClient:
 
     def restart_encoders(self, *channels: int) -> None:
         """Switches the power of the encoders on these channels off and on, and waits until they have started."""
-        power_off = {1: UartCmd.CMD_CH1_POWER_OFF, 2: UartCmd.CMD_POWER_OFF}
-        power_on = {1: UartCmd.CMD_CH1_POWER_ON, 2: UartCmd.CMD_POWER_ON}
-        for commands, delay in ((power_off, _POWER_OFF_TIME), (power_on, _START_TIME)):
+        for commands, delay in ((_POWER_OFF, _POWER_OFF_TIME), (_POWER_ON, _START_TIME)):
             for channel in channels:
                 self._send(0, commands[channel], [0])
             time.sleep(delay)
+
+    def cycle_power(self, channel: int, times: int) -> None:
+        """Switches the power of an encoder off and on many times, too quickly for its firmware to start fully."""
+        for _ in range(times):
+            for commands in (_POWER_OFF, _POWER_ON):
+                self._send(0, commands[channel], [0])
+                time.sleep(_CYCLE_TIME)
+        time.sleep(_START_TIME)
 
     def select_channel(self, channel: int) -> None:
         """Selects the channel, 1 or 2, whose encoder the register and angle commands use."""
@@ -194,6 +203,11 @@ class EncoderClient:
     def read_current_ma(self) -> float:
         """Reads the supply current of the encoder on channel 2, in milliamperes."""
         return int.from_bytes(self._request(0, UartCmd.HEX_READ_ENC2_CURRENT, _CURRENT_SIZE), 'little') / 1000
+
+    def read_faults(self) -> Tuple[int, int]:
+        """Reads the last faults that the FlashTool noticed: a ``UARTErrorCode`` and a ``BiSSFaultState``."""
+        _, uart_error, biss_fault = self._request(0, UartCmd.UART_COMMAND_READ_DIAGNOSTIC_STATUS, _STATUS_SIZE)
+        return uart_error, biss_fault
 
     def _select_bank(self, bank: int) -> None:
         self._send(BiSSBank.BSEL_REG_INDEX, UartCmd.HEX_WRITE_CMD, [bank])

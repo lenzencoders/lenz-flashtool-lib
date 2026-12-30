@@ -30,8 +30,8 @@ from urllib.parse import parse_qs, urlsplit
 from .. import __version__
 from .backups import DEFAULT_FOLDER, BackupError, BackupFolder
 from .client import BANKS, MODES, DamagedReplyError, NoEncoderError, NoReplyError, ReadError
-from .console import events_in_terminal, print_error, print_start
-from .firmware import FirmwareFileError, FirmwareRefusedError, NotUpdatedError
+from .console import EventLog, events_in_terminal, print_error, print_start
+from .firmware import FirmwareFileError, FirmwareRefusedError, NoBootloaderError, NotUpdatedError
 from .session import ConnectionFailedError, EncoderSession, connect_flashtool, connect_simulator
 from .settings import DIRECTIONS, OFFSETS, RESOLUTIONS, NotSavedError, OldFirmwareError, OtherEncoderError
 
@@ -59,6 +59,7 @@ _ERROR_CODES = {
     FirmwareFileError: 'firmware_file',
     FirmwareRefusedError: 'firmware_refused',
     NotUpdatedError: 'not_updated',
+    NoBootloaderError: 'no_bootloader',
 }
 _MAX_REQUEST_SIZE = 1000
 _MAX_FIRMWARE_SIZE = 1_000_000  # 60 pages are about 280 kB
@@ -72,6 +73,7 @@ class EncoderServer(ThreadingHTTPServer):
 
     def __init__(self, session: EncoderSession, port: int = DEFAULT_PORT) -> None:
         self.session = session
+        self.events = EventLog()
         super().__init__((HOST, port), _Handler)
 
     def server_bind(self) -> None:
@@ -105,6 +107,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_bank(query)
         elif path == '/api/firmware':
             self._send_reading(lambda: self.server.session.firmware_progress)
+        elif path == '/api/states':
+            self._send_reading(self.server.session.read_states)
+        elif path == '/api/log':
+            self._send_reading(lambda: {'events': self.server.events.newest()})
         elif path == '/api/backups':
             self._send_reading(lambda: self.server.session.list_backups(query.get('serial', [None])[0]))
         else:
@@ -120,6 +126,7 @@ class _Handler(BaseHTTPRequestHandler):
             '/api/restart': session.restart_encoder,
             '/api/reset': session.reset_flashtool,
             '/api/versions': session.read_versions,
+            '/api/bootloader': session.start_bootloader,
         }
         actions_with_values: Dict[str, Callable[[Dict[str, Any]], Callable[[], None]]] = {
             '/api/channel': self._channel_selection,
@@ -266,7 +273,7 @@ def _serve(session: EncoderSession, backups: Path, args: argparse.Namespace) -> 
         print_error(f'Cannot use port {args.port}: {e}\nIs the page already running? If not, try --port {args.port + 1}')
         return 1
 
-    with server, events_in_terminal():
+    with server, events_in_terminal(server.events):
         print_start(server.url, backups, simulated=args.demo)
         if not args.no_browser:
             webbrowser.open(server.url)

@@ -41,6 +41,8 @@ _MODE_SPI_SPI = 0
 _MODE_SPI_UART_IRS = 2
 _MODE_DEFAULT = 4
 _FIRST_PAGE = 5  # of the firmware in the flash memory
+_FILLED = slice(0x4A - _FIXED_START, 0x60 - _FIXED_START)  # the registers that only the firmware fills
+_MAX_STARTS = 10  # after more, the bootloader does not start the firmware
 _PAGE_SIZE = _BANK_SIZE * BiSSBank.BANKS_PER_PAGE
 _VERSIONS = bytes([0, 1, 0, 14, 0, 1, 0, 3])  # firmware 0.1.0.14, bootloader 0.1.0.3
 
@@ -131,6 +133,7 @@ class SimulatedEncoder:
         banks: The registers 0x00-0x3F of each bank.
         status: The bits nE and nW. Both are active low, so 0b11 means no error and no warning.
         in_bootloader: True while the firmware does not run.
+        hangs: True if the firmware starts but answers nothing. New firmware repairs this.
     """
 
     def __init__(self, serial_number: bytes = b'1F\x07\xA3', start: float = 214.6) -> None:
@@ -138,8 +141,11 @@ class SimulatedEncoder:
         serial_at = BiSSBank.DEV_SN_REG_INDEX - _FIXED_START
         self.fixed[serial_at:serial_at + len(serial_number)] = serial_number
         self.banks: Dict[int, bytearray] = {0: _sample_calibration_bank(), 1: _sample_firmware_bank()}
+        self._calibration = self.banks[0]  # what the firmware puts in bank 0
         self.status = 0b11
         self.in_bootloader = False
+        self.hangs = False
+        self._starts = 0  # of the bootloader, since the firmware worked
         self._pages: Dict[int, bytes] = {}  # new firmware. The one from the factory needs none
         self._start = start
         self._counter = 0
@@ -152,8 +158,10 @@ class SimulatedEncoder:
         return self.banks.setdefault(self.fixed[BiSSBank.BSEL_REG_INDEX - _FIXED_START], bytearray(_BANK_SIZE))
 
     def next_angle(self, time_s: float) -> bytes:
-        """Returns the next position frame: the angle, the frame counter and the status bits."""
+        """Returns the next position frame: the angle, the frame counter and the status bits. The bootloader sends angle 0."""
         self._counter = (self._counter + 1) % 256
+        if self.in_bootloader:
+            return bytes([0, 0, 0, self._counter, 0])
         return self._angle(time_s).to_bytes(3, 'little') + bytes([self._counter, self.status])
 
     def write(self, address: int, data: bytes, time_s: float) -> None:
@@ -177,12 +185,18 @@ class SimulatedEncoder:
             self.fixed[a - _FIXED_START] = 0
         self._set_number(BiSSBank.ENC_DATA_REG_INDEX, 2, 0)
         self._start_bootloader()
-        self._start_firmware()
+        if self._starts > _MAX_STARTS:
+            self._set_flag(2, True)
+        else:
+            self._starts += 1
+            self._start_firmware()
 
     def _start_bootloader(self) -> None:
         self.in_bootloader = True
+        self.banks[0] = bytearray(_BANK_SIZE)
+        self.fixed[_FILLED] = bytes(_FILLED.stop - _FILLED.start)
         self._set_number(BiSSBank.CMD_STATE_FLAG_REG_INDEX, 1, 0)
-        for bit in (0, 1):
+        for bit in (0, 1, 2):
             self._set_flag(bit, False)
 
     def _start_firmware(self) -> None:
@@ -196,8 +210,14 @@ class SimulatedEncoder:
                 return
             at = BiSSBank.PROGVER_REG_INDEX - _FIXED_START
             self.fixed[at:at + 4] = image[6:10]
+            self.hangs = False
         self._set_number(BiSSBank.CMD_STATE_FLAG_REG_INDEX, 1, 0)
         self.in_bootloader = False
+        self.banks[0] = self._calibration
+        self.fixed[_FILLED] = self._flash[_FILLED]
+        self._set_number(BiSSBank.ENC_DATA_REG_INDEX, 2, 0)
+        if not self.hangs:
+            self._starts = 0
 
     def _write_page(self) -> None:
         """Writes the user banks to the page and with the CRC from the service bank."""
@@ -218,7 +238,7 @@ class SimulatedEncoder:
         elif self.in_bootloader:
             if command == 'load2k':
                 self._write_page()
-            elif command == 'run':
+            elif command == 'run' and not self._number(BiSSBank.STATE_FLAG_REG_INDEX, 2) >> 2 & 1:
                 self._start_firmware()
         elif command == 'unlocksetup':
             self._set_state('SetupLock', SetupLock.UNLOCKED)
@@ -379,7 +399,8 @@ class SimulatedPort:
 
     def _reachable_encoder(self) -> Optional[SimulatedEncoder]:
         is_reachable = self._mode == _MODE_SPI_SPI if self.channel == 1 else self._mode != _MODE_SPI_UART_IRS
-        return self.encoders[self.channel] if is_reachable and self._is_on[self.channel] else None
+        encoder = self.encoders[self.channel] if is_reachable and self._is_on[self.channel] else None
+        return None if encoder is not None and encoder.hangs and not encoder.in_bootloader else encoder
 
     def _switch_power(self, channel: int, on: bool) -> None:
         encoder = self.encoders[channel]
@@ -389,7 +410,7 @@ class SimulatedPort:
 
     def _angle_packet(self) -> bytes:
         encoder = self._reachable_encoder()
-        if encoder is not None and not encoder.in_bootloader:
+        if encoder is not None:
             self._last_frames[self.channel] = encoder.next_angle(self._clock())
         frame = self._last_frames[self.channel]
         return frame + bytes([biss_crc6_calc(int.from_bytes(frame[:3], 'little') << 2 | frame[4])])

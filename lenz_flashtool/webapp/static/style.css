@@ -43,8 +43,8 @@ aside dl { border-top: 1px solid #ffffff66; padding-top: 12px; display: grid }
 
 /* Header and messages */
 main { display: flex; flex-direction: column }
-header { display: flex; align-items: center; gap: 12px; padding: 15px 30px; border-bottom: 1px solid var(--rule) }
-header p { flex: 1 }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 15px 30px; border-bottom: 1px solid var(--rule) }
+header p { min-width: 180px; flex: 1 }
 header span { display: block; font-size: 13px; color: var(--mid) }
 button { font: 500 14px "Helvetica Neue", Arial, sans-serif; min-height: 36px; padding: 0 15px; border: 1px solid #aab1b8; border-radius: 0; background: #fff; color: var(--ink); cursor: pointer }
 button.primary { background: var(--ink); border-color: var(--ink); color: #fff }
@@ -62,7 +62,7 @@ input[aria-invalid="true"] { border-color: var(--bad) }
 select:disabled, input:disabled { opacity: .5; cursor: default }
 #channels { display: flex }
 #channels button + button { margin-left: -1px }
-#channels [aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: #fff }
+#channels [aria-pressed="true"], #advanced-switch[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: #fff }
 #demo { padding: 9px 30px; background: var(--mark); font-weight: 500 }
 #problem { margin: 20px 30px 0; padding: 12px 16px; border: 2px solid var(--bad); font-size: 16px }
 #problem small { display: block; margin-top: 4px; font-size: 13px; color: var(--mid) }
@@ -130,6 +130,17 @@ progress::-moz-progress-bar { background: var(--bar, var(--blue)) }
 #settings p, #backups p { margin-top: 10px; font-size: 13px; color: var(--mid); overflow-wrap: anywhere }
 #backups p:empty { display: none }
 
+/* Advanced */
+#advanced { display: grid; grid-template-columns: 1.02fr 1.12fr 1.06fr; gap: 22px 52px; padding: 18px 30px 20px; border-bottom: 1px solid var(--rule) }
+#advanced ol { list-style: none; border-top: 1px solid var(--ink); max-height: 190px; overflow-y: auto; overflow-wrap: anywhere }
+#advanced li { display: flex; gap: 12px; padding: 4.4px 0; border-bottom: 1px solid var(--hair); font-size: 13px }
+#advanced li span { flex: none; color: var(--faint) }
+#advanced .bad { color: var(--bad) }
+#advanced .warning { color: #a34a00 }
+#advanced ol:empty::before { content: "Nothing yet"; display: block; padding-top: 8px; font-size: 13px; color: var(--mid) }
+#states th { width: 42%; padding-right: 10px; color: var(--mid) }
+#states td { font-weight: 700 }
+
 /* Register bytes */
 footer { background: #f1f3f4; border-top: 1px solid var(--rule); padding: 15px 30px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 44px }
 footer h2 { display: flex; align-items: center; gap: 4px; min-height: 30px }
@@ -146,6 +157,8 @@ footer p { grid-column: 1 / -1; font-size: 13px; color: var(--mid) }
   .columns > div:last-child { grid-column: 1 / -1; border-top: 1px solid var(--rule); padding-left: 30px; display: grid; grid-template-columns: 1fr 1fr; gap: 26px 52px }
   .columns > div:last-child section:nth-child(2) { grid-column: 2; grid-row: 1 / 3 }
   footer { grid-template-columns: 1fr }
+  #advanced { grid-template-columns: 1fr 1fr }
+  #advanced > :first-child { grid-row: 1 / 3 }
 }
 @media (max-width: 1050px) {
   body { display: block }
@@ -153,7 +166,9 @@ footer p { grid-column: 1 / -1; font-size: 13px; color: var(--mid) }
   .columns, .columns > div:last-child { display: block }
   .columns > div, .columns > div:nth-child(n) { padding: 18px; border: 0 }
   .columns section + section { margin-top: 26px }
-  header, footer, #demo, #flashtool { padding-left: 18px; padding-right: 18px }
+  #advanced { grid-template-columns: 1fr }
+  #advanced > :first-child { grid-row: auto }
+  header, footer, #demo, #flashtool, #advanced { padding-left: 18px; padding-right: 18px }
   #problem { margin: 18px 18px 0 }
 }
 @media (max-width: 520px) {

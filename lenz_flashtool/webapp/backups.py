@@ -45,7 +45,14 @@ class BackupFolder:
         self.path = path
 
     def save(self, reading: Dict[str, Any]) -> str:
-        """Writes a reading of ``EncoderSession.read_registers`` to a new file and returns the name of the file."""
+        """
+        Writes a reading of ``EncoderSession.read_registers`` to a new file and returns the name of the file.
+
+        Raises:
+            BackupError: If the encoder is in its bootloader, where its settings are empty, or the file cannot be written.
+        """
+        if reading['fixed']['fields']['OutCfg']['value'] is None:
+            raise BackupError('The encoder is in its bootloader, where its settings are empty')
         serial = reading['fixed']['fields']['SerialNum']['value']
         name = f'{self._file_prefix(serial)}{datetime.datetime.now():%Y-%m-%d_%H-%M-%S}'
         text = json.dumps(reading, indent=2)
@@ -69,7 +76,7 @@ class BackupFolder:
         Lists the backups of one encoder, the latest first.
 
         An encoder without a serial number has none, because its backups could be those of another encoder.
-        Files that are not a complete backup, or are from firmware before 1.14, are left out.
+        Files that are not a complete backup, were made in the bootloader, or are from firmware before 1.14, are left out.
         """
         if serial is None:
             return []
@@ -99,9 +106,9 @@ class BackupFolder:
             read_at = datetime.datetime.fromisoformat(reading['read_at']).isoformat()
         except (OSError, ValueError, KeyError, TypeError):
             return None
-        if not knows_settings_layout(fields['ProgramVer']['value']):
-            return None
         config = fields['OutCfg']['value']
+        if config is None or not knows_settings_layout(fields['ProgramVer']['value']):
+            return None
         return {
             'name': file.name,
             'serial': fields['SerialNum']['value'],

@@ -37,6 +37,7 @@
       <button data-channel="2" aria-pressed="false">Channel 2</button>
     </div>
     <button id="reboot">Reboot encoder</button>
+    <button id="power-cycles" title="Switches the power off and on 12 times, so that the encoder stays in its bootloader. For firmware that does not run." hidden>Power cycle to BL</button>
     <button id="export" disabled>Export</button>
     <button id="read" class="primary">Read again</button>
   </header>
@@ -57,9 +58,15 @@
     </dl>
     <button id="versions">Read versions</button>
     <button id="reset">Reset FlashTool</button>
+    <button id="advanced-switch" aria-pressed="false" aria-controls="advanced" title="Shows more states, the steps of an update and the log. Rebooting does not ask first.">Advanced</button>
   </div>
   <p id="demo" hidden>Simulated encoder. These values do not come from hardware.</p>
   <div id="problem" role="alert" hidden></div>
+  <div id="advanced" hidden>
+    <section><h2>Live states</h2><table id="states"></table></section>
+    <section><h2>Steps <small>of the last update or power cycles</small></h2><ol id="steps" tabindex="0"></ol></section>
+    <section><h2>Log <small>newest first</small></h2><ol id="log" tabindex="0"></ol></section>
+  </div>
   <div id="values" hidden>
     <div class="columns">
       <div>
@@ -68,10 +75,11 @@
         <section id="settings"><h2>Encoder settings</h2>
           <div>
             <select id="new-resolution" aria-label="Resolution" title="Resolution">
+              <option value="" hidden>–</option>
               <option value="17">17-bit</option><option value="18">18-bit</option><option value="19">19-bit</option><option value="20">20-bit</option>
               <option value="21">21-bit</option><option value="22">22-bit</option><option value="23">23-bit</option><option value="24">24-bit</option>
             </select>
-            <select id="new-direction" aria-label="Direction" title="Direction"><option value="CW">CW counts up</option><option value="CCW">CCW counts up</option></select>
+            <select id="new-direction" aria-label="Direction" title="Direction"><option value="" hidden>–</option><option value="CW">CW counts up</option><option value="CCW">CCW counts up</option></select>
             <input id="new-offset" inputmode="numeric" autocomplete="off" aria-label="Zero offset, raw" title="Zero offset, raw" aria-describedby="offset-note">
             <input id="new-offset-angle" placeholder="___° __′ __.__″" autocomplete="off" aria-label="Zero offset, angle" title="Zero offset in degrees, minutes and seconds" aria-describedby="offset-note">
             <p id="offset-note" role="status" hidden></p>

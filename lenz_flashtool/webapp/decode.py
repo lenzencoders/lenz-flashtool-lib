@@ -20,6 +20,7 @@ from ..biss.encoder_state import ENCODER_STATE_FIELDS
 from ..biss.registers import FIXED_REGISTERS, BiSSBank
 from ..flashtool.encoder_control import RESOLUTION_MAP
 
+_FIRMWARE_REGISTERS = range(0x4A, 0x60)  # filled by the firmware, not by the bootloader
 _COMMAND_NAMES = {opcode: name for name, (opcode, _) in biss_commands.items()}
 
 
@@ -124,17 +125,20 @@ def decode_fixed_registers(data: bytes) -> Dict[str, Dict[str, Any]]:
 
     Returns:
         A dictionary from register name to its ``address``, ``size`` and decoded ``value``.
-        Fields without a special format are unsigned numbers.
+        Fields without a special format are unsigned numbers. In its bootloader the encoder leaves the registers 0x4A-0x5F
+        empty, with the settings and measured values. All of their values are None then.
     """
     if len(data) != BiSSBank.FIXED_BANK_SIZE:
         raise ValueError(f'Expected {int(BiSSBank.FIXED_BANK_SIZE)} bytes, got {len(data)}')
+    start = BiSSBank.FIXED_ADDRESSES_START_INDEX
+    is_empty = not any(data[a - start] for a in _FIRMWARE_REGISTERS)  # with firmware at least the supply voltage is there
     fields = {}
     for addr, size, name in FIXED_REGISTERS:
         if name == '(Reserved)':
             continue
-        offset = addr - BiSSBank.FIXED_ADDRESSES_START_INDEX
-        raw = data[offset:offset + size]
-        fields[name] = {'address': addr, 'size': size, 'value': _DECODERS.get(name, _uint)(raw)}
+        raw = data[addr - start:addr - start + size]
+        value = None if is_empty and addr in _FIRMWARE_REGISTERS else _DECODERS.get(name, _uint)(raw)
+        fields[name] = {'address': addr, 'size': size, 'value': value}
     return fields
 
 

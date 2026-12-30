@@ -25,7 +25,8 @@ from ..testing.simulated_port import SimulatedPort
 from .backups import BackupError, BackupFolder
 from .client import BANKS, DEFAULT_MODE, MODES, DamagedReplyError, EncoderClient, NoEncoderError, NoReplyError, ReadError
 from .decode import decode_calibration_bank, decode_fixed_registers, is_blank
-from .firmware import FirmwareFileError, FirmwareRefusedError, NotUpdatedError, Progress, parse_firmware, update_firmware
+from .firmware import (FirmwareFileError, FirmwareRefusedError, NoBootloaderError, NotUpdatedError, UpdateStatus, parse_firmware,
+                       start_bootloader, update_firmware)
 from .settings import NotSavedError, OldFirmwareError, OtherEncoderError, expect_encoder, save_settings, save_zero
 
 logger = logging.getLogger(__name__)
@@ -54,6 +55,7 @@ _PROBLEMS = {
     FirmwareFileError: 'Nothing changed, firmware file not usable',
     FirmwareRefusedError: 'Firmware refused by the encoder',
     NotUpdatedError: 'Firmware update failed',
+    NoBootloaderError: 'Bootloader not started',
 }
 
 _SERIOUS = (ConnectionFailedError, NotSavedError, NotUpdatedError)
@@ -111,7 +113,7 @@ class EncoderSession:
         self._current_ma: Optional[float] = None
         self._current_read_at = 0.0
         self._live_failures = 0
-        self._update: Optional[Progress] = None
+        self._update = UpdateStatus()
         self._logged_problem: Optional[str] = None
         self._logged_encoder: Optional[str] = None
 
@@ -127,9 +129,8 @@ class EncoderSession:
 
     @property
     def firmware_progress(self) -> Dict[str, Any]:
-        """The fields of ``firmware.Progress``. While no firmware is being updated there is only ``stage``, which is None."""
-        progress = self._update
-        return {'stage': None} if progress is None else progress._asdict()
+        """How far the firmware update is, and its steps. See ``firmware.UpdateStatus.as_dict``."""
+        return self._update.as_dict()
 
     def select_channel(self, channel: int) -> None:
         """Selects the channel to read, 1 or 2. The mode stays as it is, also if channel 1 cannot be read in it."""
@@ -213,19 +214,23 @@ class EncoderSession:
             FirmwareRefusedError: If the encoder does not accept this firmware.
             NotUpdatedError: If it is not certain that the encoder runs the new firmware.
         """
-        def report(progress: Progress) -> None:
-            self._update = progress
-
         def action(client: EncoderClient) -> None:
             firmware = parse_firmware(name, text, nonce)
             self._expect_channel(channel)
             logger.info('Firmware update started: %s, %d pages', name, len(firmware.pages))
-            update_firmware(client, channel, serial, firmware, lambda: self._back_up(client), report)
-        try:
-            self._run(action)
-        finally:
-            self._update = None
+            update_firmware(client, channel, serial, firmware, lambda: self._back_up(client), self._update)
+        self._run_steps(action)
         logger.info('Firmware updated: %s', name)
+
+    def start_bootloader(self) -> None:
+        """
+        Makes the encoder on the selected channel stay in its bootloader, for encoders whose firmware does not answer.
+
+        Raises:
+            NoBootloaderError: If the firmware of the encoder still runs.
+        """
+        self._run_steps(lambda client: start_bootloader(client, self._channel, self._update))
+        logger.info('Bootloader started')
 
     def list_backups(self, serial: Optional[str]) -> Dict[str, Any]:
         """Returns the backups of an encoder, the latest first, and the folder. This does not use the FlashTool."""
@@ -254,9 +259,40 @@ class EncoderSession:
         """Reads the values that change all the time."""
         return self._run(self._read_live, is_live=True)
 
+    def read_states(self) -> Dict[str, Any]:
+        """
+        Reads the states that help to find faults. Each one is None if it cannot be read, which is not an error here.
+
+        This does not open the port: without a connection everything is None.
+        """
+        def read(function: Callable[[], T]) -> Optional[T]:
+            try:
+                return function()
+            except ReadError:
+                return None
+
+        def action(client: EncoderClient) -> Dict[str, Any]:
+            fields = read(lambda: decode_fixed_registers(client.read_fixed_registers())) or {}
+            is_running = bool(fields) and fields['OutCfg']['value'] is not None  # the bootloader answers with angle 0
+            faults = read(client.read_faults)
+            return {
+                'command_state': fields['CommandState']['value'] if fields else None,
+                'error_flags': fields['ErrorFlags']['value'] if fields else None,
+                'sends_angle': is_running and read(client.read_angle) is not None if fields else None,
+                'flashtool': None if faults is None else {'uart_error': faults[0], 'biss_fault': faults[1]},
+            }
+        with self._lock:
+            if self._connection is None:
+                return dict.fromkeys(('command_state', 'error_flags', 'sends_angle', 'flashtool'))
+            try:
+                return self._connect_and_run(action)  # not _run: this must not count as a reading that works
+            except ReadError as e:
+                self._log_problem(e, is_live=True)
+                raise
+
     def close(self) -> None:
         """Selects channel 2 again and closes the port. The next read opens it again."""
-        if self._update is not None:
+        if self._update.progress is not None:
             logger.warning('Waiting until the firmware update has ended')
         with self._lock:
             if self._connection is not None and self._channel != DEFAULT_CHANNEL:
@@ -276,6 +312,22 @@ class EncoderSession:
             self._live_failures = 0
             self._logged_problem = None
             return result
+
+    def _run_steps(self, action: Callable[[EncoderClient], None]) -> None:
+        """Runs an action that adds its steps to ``self._update``, and adds the fault if it fails."""
+        def with_steps(client: EncoderClient) -> None:
+            self._update.start()
+            try:
+                action(client)
+            except ReadError as e:
+                self._update.add_step(f'Stopped: {e}', is_bad=True)
+                raise
+            except (serial.SerialException, OSError):
+                self._update.add_step('Stopped: the connection to the FlashTool was lost', is_bad=True)
+                raise
+            finally:
+                self._update.progress = None
+        self._run(with_steps)
 
     def _connect_and_run(self, action: Callable[[EncoderClient], T]) -> T:
         is_new = self._connection is None
@@ -307,10 +359,14 @@ class EncoderSession:
     def _log_encoder(self, fields: Dict[str, Any]) -> None:
         """Logs which encoder is connected, and again when it or its settings change."""
         config = fields['OutCfg']['value']
-        offset = config['position_offset']
-        zero = f'zero moved by {offset * 360 / 2 ** 24:.4f}°' if offset else 'original zero'
+        if config is None:
+            settings = 'in the bootloader'
+        else:
+            offset = config['position_offset']
+            zero = f'zero moved by {offset * 360 / 2 ** 24:.4f}°' if offset else 'original zero'
+            settings = f"{config['resolution']} {config['direction']}, {zero}"
         text = (f"{fields['DevID']['value'] or 'no device ID'}, serial {fields['SerialNum']['value'] or 'not set'}, "
-                f"firmware {fields['ProgramVer']['value']}, {config['resolution']} {config['direction']}, {zero}")
+                f"firmware {fields['ProgramVer']['value']}, {settings}")
         text = f'Encoder on channel {self._channel}: {text}'
         if text != self._logged_encoder:
             logger.info('%s', text)

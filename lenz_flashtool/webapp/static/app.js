@@ -15,7 +15,7 @@ const BANK_NAMES = ['Calibration', 'Firmware', 'Service', 'Data sheet', 'Data sh
 
 const PROBLEMS = {
   connection: 'The FlashTool cannot be reached. Check the USB cable, and close any other program that uses it. Then read again.',
-  no_encoder: 'The FlashTool answers, but there is no encoder on this channel. Check the encoder cable, or select the other channel.',
+  no_encoder: 'The FlashTool answers, but there is no encoder on this channel. Check the encoder cable, or select the other channel. If its firmware does not run, switch on “Advanced” and use “Power cycle to BL”.',
   no_reply: 'The FlashTool does not answer. Unplug its USB cable, plug it in again, then read again.',
   damaged_reply: 'The answer was damaged, so it is not shown. Read again. If it keeps happening, check the cables.',
   versions: 'The FlashTool did not give its versions. Everything else works. Try again.',
@@ -29,6 +29,8 @@ const PROBLEMS = {
   firmware_refused: 'The encoder refused this firmware and keeps the old one. It is probably for another encoder model, or the nonce file belongs to other firmware.',
   not_updated: 'The firmware update is not confirmed. If the encoder does not work, choose the files again and repeat the update.',
   no_firmware: 'The encoder has no working firmware, so it sends no angle. Choose the firmware files again and repeat the update.',
+  in_bootloader: 'The encoder waits in its bootloader, so it sends no angle. Choose the firmware files to update it, or reboot the encoder to start its firmware again.',
+  no_bootloader: 'The encoder did not stay in its bootloader, because its firmware runs. To update it, choose the firmware files: an update starts the bootloader by itself.',
   old_server: 'Nothing was changed: the local server is older than this page. Stop it with Ctrl+C in the terminal, start it again, then reload the page.',
   server: 'The local server has stopped. Start it again in the terminal, then read again.',
 };
@@ -121,7 +123,6 @@ async function get(path, options) {
 function showProblem(error) {
   $('problem').hidden = !error;
   if (!error) return;
-  if (error.code === 'no_encoder' && last && error.channel === last.channel && hasNoFirmware()) error.code = 'no_firmware';
   const hint = error.code === 'no_encoder' && (MODE_HINTS[error.mode] ?? (error.channel === 1 && error.mode !== 'spi_spi' && CHANNEL_1_HINT));
   const text = hint || (PROBLEMS[error.code] ?? 'Reading failed. Read again.');
   $('problem').replaceChildren(text, ...(error.message ? [element('small', {}, error.message)] : []));
@@ -237,7 +238,7 @@ function code({ code: value, name }, idle) {
   return short ? `${hex(value, 2)} ${short}` : hex(value, 2);
 }
 
-function amplitudeChart(amplitude) {
+function amplitudeChart(amplitude, isEmpty) {
   const all = Object.values(amplitude).flat();
   const scale = 130 / Math.max(1, ...all.map(Math.abs));
   const x = (value) => 150 + value * scale;
@@ -246,7 +247,8 @@ function amplitudeChart(amplitude) {
     const svg = shape('svg', { viewBox: '0 0 300 45', role: 'img', 'aria-label': `${label} limits` });
     svg.append(shape('path', { d: 'M12 17H288M150 9V25', stroke: '#aab1b8' }));
     for (const [a, b, anchor, at] of [[minLow, minHigh, 'start', 12], [maxLow, maxHigh, 'end', 288]]) {
-      svg.append(
+      if (isEmpty) svg.append(shape('text', { x: at, y: 42, 'text-anchor': anchor, 'font-size': 13 }, '–'));
+      else svg.append(
         shape('rect', { x: Math.min(x(a), x(b)), y: 8, width: Math.max(2, Math.abs(x(b) - x(a))), height: 18, fill: '#0a4fa8' }),
         shape('text', { x: at, y: 42, 'text-anchor': anchor, 'font-size': 13 }, `${signed(a)} to ${signed(b)}`));
     }
@@ -254,18 +256,18 @@ function amplitudeChart(amplitude) {
   }));
 }
 
-function harmonicChart(harmonics) {
+function harmonicChart(harmonics, isEmpty) {
   const largest = Math.max(1, ...harmonics.map(([re, im]) => Math.hypot(re, im)));
   $('polar').replaceChildren(
     shape('circle', { r: 60, fill: 'none', stroke: '#d5d9dd' }), shape('circle', { r: 30, fill: 'none', stroke: '#e8ebed' }),
     shape('path', { d: 'M-60 0H60M0-60V60', stroke: '#d5d9dd' }),
-    ...harmonics.flatMap(([re, im], i) => {
+    ...(isEmpty ? [] : harmonics).flatMap(([re, im], i) => {
       const [cx, cy, color] = [re / largest * 56, -im / largest * 56, HARMONIC_COLORS[i]];
       return [shape('path', { d: `M0 0L${cx} ${cy}`, stroke: color, 'stroke-width': 3 }), shape('circle', { cx, cy, r: 4, fill: color })];
     }));
-  numberTable('harmonics', ['', 'Real', 'Imag.', 'Size', 'Phase'], harmonics.map(([re, im], i) => [
+  numberTable('harmonics', ['', 'Real', 'Imag.', 'Size', 'Phase'], harmonics.map(([re, im], i) => (isEmpty ? [`H${i}`, '–', '–', '–', '–'] : [
     `H${i}`, signed(re), signed(im), Math.hypot(re, im).toFixed(0),
-    `${signed(Math.round(Math.atan2(im, re) * 180 / Math.PI))}°`]));
+    `${signed(Math.round(Math.atan2(im, re) * 180 / Math.PI))}°`])));
 }
 
 function quantity(id, value, unit, missing) {
@@ -275,17 +277,18 @@ function quantity(id, value, unit, missing) {
 function showRegisters(reading) {
   const { fields } = reading.fixed;
   const value = (name) => fields[name].value;
-  const config = value('OutCfg');
+  const config = value('OutCfg'); // null in the bootloader, like everything from 0x4A to 0x5F. Bank 0 is empty then too
+  const filled = (text) => (config ? text() : '–');
   const serial = orMissing(value('SerialNum'));
   const device = orMissing(value('DevID'), 'No device ID');
 
   $('device').textContent = device;
   $('serial').textContent = `Serial ${serial}`;
-  $('resolution').textContent = config.resolution;
-  $('direction').textContent = config.direction === 'CW' ? 'Clockwise counts up' : 'Counter-clockwise counts up';
-  quantity('supply', (value('Vcc') / 1000).toFixed(3), 'V');
-  quantity('temperature', value('EncoderTemp'), '°C', 'None');
-  quantity('external', value('ExternalTemp'), '°C', 'None');
+  $('resolution').textContent = config?.resolution ?? '';
+  $('direction').textContent = !config ? '' : config.direction === 'CW' ? 'Clockwise counts up' : 'Counter-clockwise counts up';
+  quantity('supply', config && (value('Vcc') / 1000).toFixed(3), 'V', '–');
+  quantity('temperature', value('EncoderTemp'), '°C', filled(() => 'None'));
+  quantity('external', value('ExternalTemp'), '°C', filled(() => 'None'));
 
   parameterTable('identity', [
     ['Serial number', serial, 'SerialNum'],
@@ -299,15 +302,15 @@ function showRegisters(reading) {
     ['EDS bank', value('EDSBankNum'), 'EDSBankNum'],
   ], fields);
   parameterTable('output', [
-    ['Resolution', config.resolution, 'OutCfg'],
-    ['Direction', config.direction, 'OutCfg'],
-    ['Zero position', zeroText(config.position_offset), 'OutCfg'],
-    ['Raw offset', grouped(config.position_offset), 'OutCfg'],
-    ['Signal amplitude', value('SignalAmp'), 'SignalAmp'],
-    ['Calibration phase', value('CalPhase'), 'CalPhase'],
-    ['Excitation phase', value('ExcPhase'), 'ExcPhase'],
-    ['Calibration params', hex(value('CalParams'), 8), 'CalParams'],
-    ['1st harmonic', value('FirstHarm').join(', '), 'FirstHarm'],
+    ['Resolution', filled(() => config.resolution), 'OutCfg'],
+    ['Direction', filled(() => config.direction), 'OutCfg'],
+    ['Zero position', filled(() => zeroText(config.position_offset)), 'OutCfg'],
+    ['Raw offset', filled(() => grouped(config.position_offset)), 'OutCfg'],
+    ['Signal amplitude', value('SignalAmp') ?? '–', 'SignalAmp'],
+    ['Calibration phase', value('CalPhase') ?? '–', 'CalPhase'],
+    ['Excitation phase', value('ExcPhase') ?? '–', 'ExcPhase'],
+    ['Calibration params', filled(() => hex(value('CalParams'), 8)), 'CalParams'],
+    ['1st harmonic', filled(() => value('FirstHarm').join(', ')), 'FirstHarm'],
   ], fields);
   parameterTable('command', [
     ['Command state', code(value('CommandState'), 'Idle'), 'CommandState'],
@@ -315,8 +318,10 @@ function showRegisters(reading) {
   ], fields);
 
   const state = value('EncoderState');
-  $('state-code').textContent = `${hex(state.code, 4)} at ${hex(fields.EncoderState.address, 2)}`;
-  $('state').replaceChildren(...state.states.map(({ name, value: current, options }) => {
+  $('state-code').textContent = `${filled(() => hex(state.code, 4))} at ${hex(fields.EncoderState.address, 2)}`;
+  if (!state) {
+    $('state').replaceChildren(...Object.values(STATE_NAMES).map((name) => parent('tr', {}, element('th', { scope: 'row' }, name), element('td', {}, '–'))));
+  } else $('state').replaceChildren(...state.states.map(({ name, value: current, options }) => {
     const texts = options.map((option) => OPTION_NAMES[option] ?? option);
     if (current >= options.length) texts[current] = `Unknown (${current})`;
     return parent('tr', {}, element('th', { scope: 'row' }, STATE_NAMES[name] ?? name),
@@ -334,12 +339,12 @@ function showRegisters(reading) {
   $('coarse-section').hidden = !offsets;
   $('harmonics-section').hidden = !harmonics;
   $('bank-note').hidden = Boolean(amplitude && offsets && harmonics);
-  if (amplitude) amplitudeChart(amplitude);
+  if (amplitude) amplitudeChart(amplitude, !config);
   if (offsets) {
     numberTable('coarse', ['Channel', 'Zero low', 'Zero high', 'Pos. low', 'Neg. high'],
-      offsets.map((row, i) => [i, ...row.map(signed)]));
+      offsets.map((row, i) => [i, ...row.map((offset) => filled(() => signed(offset)))]));
   }
-  if (harmonics) harmonicChart(harmonics);
+  if (harmonics) harmonicChart(harmonics, !config);
   byteGrid('fixed-bytes', reading.fixed.bytes, 0x40);
 
   const again = marked; // keep the selection when reading again
@@ -523,9 +528,11 @@ async function liveLoop() {
 }
 
 let last = null;
+let isBusy = false;
 
 function setBusy(busy) {
-  for (const button of [$('read'), $('reboot'), $('mode'), $('versions'), $('reset'), ...$('channels').children]) button.disabled = busy;
+  isBusy = busy;
+  for (const button of [$('read'), $('reboot'), $('mode'), $('versions'), $('reset'), $('power-cycles'), ...$('channels').children]) button.disabled = busy;
   $('update').disabled = busy || last === null; // also if the values are old: an encoder without firmware must be repairable
   $('bank').disabled = busy || last === null || $('values').classList.contains('old');
   lockSettings(busy);
@@ -533,7 +540,7 @@ function setBusy(busy) {
 
 /** The settings can be changed only while the page shows what is in the encoder now. */
 function lockSettings(busy) {
-  const locked = busy || last === null || $('values').classList.contains('old') || !$('settings-note').hidden;
+  const locked = busy || last === null || $('values').classList.contains('old') || !$('settings-note').hidden || !last.fixed.fields.OutCfg.value;
   for (const id of ['new-resolution', 'new-direction', 'new-offset', 'new-offset-angle', 'zero', 'backup']) $(id).disabled = locked;
   const { resolution, direction, offset } = shownSettings();
   $('original-zero').disabled = locked || offset === 0;
@@ -549,6 +556,13 @@ function shownSettings() {
 
 function showSettings() {
   const { resolution, direction, offset } = shownSettings();
+  if (!last.fixed.fields.OutCfg.value) { // in the bootloader
+    $('new-resolution').value = $('new-direction').value = '';
+    $('new-offset').value = $('new-offset-angle').value = '–';
+    newOffset = null;
+    $('offset-note').hidden = $('settings-note').hidden = true;
+    return;
+  }
   $('new-resolution').value = resolution;
   $('new-direction').value = direction;
   setNewOffset(offset);
@@ -593,6 +607,7 @@ async function change(status, path, content = {}) {
 }
 
 async function rebootEncoder() {
+  if (isAdvanced) return void change('Rebooting the encoder', '/api/restart');
   const text = 'This switches the power of the encoder on the selected channel off and on. Settings that are not saved in the encoder are lost.';
   if (await ask('Reboot the encoder?', text, 'Reboot')) await change('Rebooting the encoder', '/api/restart');
 }
@@ -603,7 +618,7 @@ const POWER_WARNING = 'Do not do it while an encoder is in use or being calibrat
 async function changeEncoder(status, path, content = {}, unknownProblem = 'not_saved') {
   const { channel, fixed } = last;
   const failure = await change(status, path, { channel, serial: fixed.fields.SerialNum.value, ...content });
-  if (failure && $('problem').hidden) {
+  if (failure && ($('problem').hidden || (last && isInBootloader() && !$('values').classList.contains('old')))) { // says more than "in the bootloader"
     const isKnown = ['other_encoder', 'old_firmware', 'old_server', 'backup', 'firmware_file', 'firmware_refused', 'not_updated'].includes(failure.code);
     showProblem(isKnown ? failure : new ReadingError(unknownProblem, { detail: failure.message }));
   }
@@ -696,7 +711,7 @@ function followUpdate() {
   let isRunning = true;
 
   const show = (progress) => {
-    const { stage, pages, written, block, blocks, attempt, attempts } = progress;
+    const { stage, pages, written, block, blocks, attempt, attempts, command_state: commandState } = progress;
     const now = performance.now();
     if (stage !== before.stage) stageAt = now;
     if (stage === 'sending' && (before.stage !== 'sending' || written !== before.written)) {
@@ -715,6 +730,7 @@ function followUpdate() {
       isPage ? `${isAgain ? `Attempt ${attempt} of ${attempts}, ` : ''}${step}` : '', isPage ? block / blocks : written / pages);
     showUpdateRow('update-overall', 'update-progress', 'Overall',
       `${written} of ${pages} pages written, about ${left < 100 ? `${left} s` : `${Math.ceil(left / 60)} min`} left`, (written + part) / pages);
+    if (isAdvanced && commandState) showStates({ command_state: commandState, error_flags: null, sends_angle: null, flashtool: null }); // the others are not read now
     $('status').textContent = `Updating the firmware${isPage ? `: page ${written + 1} of ${pages}` : ''}`;
   };
 
@@ -811,7 +827,8 @@ async function readBackups() {
     const content = await get(`/api/backups?${new URLSearchParams({ serial })}`);
     backups = content.backups;
     const latest = backups.length ? `Latest backup: ${backupTime(backups[0])}.` : 'No backup of this encoder yet.';
-    $('backup-note').textContent = `${latest} Folder: ${content.folder}`;
+    const isEmpty = !last.fixed.fields.OutCfg.value;
+    $('backup-note').textContent = `${isEmpty ? 'No backup is possible in the bootloader, where the settings are empty. ' : ''}${latest} Folder: ${content.folder}`;
   } catch {
     $('backup-note').textContent = 'The backups cannot be listed.'; // the encoder can still be read
   }
@@ -853,7 +870,7 @@ async function selectMode() {
 }
 
 async function readVersions() {
-  const text = `The FlashTool gives its versions only while it restarts. The encoders can restart too. ${POWER_WARNING}`;
+  const text = `This reboots the encoder: the FlashTool gives its versions only while it restarts. ${POWER_WARNING}`;
   if (!await ask('Read the FlashTool versions?', text, 'Restart and read')) return;
   const failure = await change('Reading the FlashTool versions', '/api/versions');
   if (failure && $('problem').hidden) showProblem(new ReadingError('versions', { detail: failure.message }));
@@ -861,8 +878,10 @@ async function readVersions() {
 
 async function resetFlashTool() {
   const text = `It goes back to mode Default and channel 2. The encoders can restart too. ${POWER_WARNING}`;
-  if (await ask('Reset the FlashTool?', text, 'Reset')) await change('Resetting the FlashTool', '/api/reset');
+  if (isAdvanced || await ask('Reset the FlashTool?', text, 'Reset')) await change('Resetting the FlashTool', '/api/reset');
 }
+
+const isInBootloader = () => !last.fixed.fields.OutCfg.value; // its settings are empty there
 
 async function readAll() {
   liveRun++;
@@ -885,7 +904,8 @@ async function readAll() {
     showProblem(null);
     $('status').textContent = `All registers read at ${last.read_at.slice(11, 19)}, checksums OK`;
     $('values').hidden = false;
-    liveLoop();
+    if (isInBootloader()) setLive(false); // it still answers, with angle 0
+    else liveLoop();
   } catch (error) {
     if (!(error instanceof ReadingError)) error.code = 'unknown';
     if (error.channel) showFlashTool(error);
@@ -899,8 +919,89 @@ async function readAll() {
     $('status').textContent = last ? `Not read. Values are from ${last.read_at.slice(11, 19)}` : 'Not read';
   }
   $('values').classList.toggle('old', !$('problem').hidden);
+  if ($('problem').hidden && isInBootloader()) showProblem(new ReadingError(hasNoFirmware() ? 'no_firmware' : 'in_bootloader'));
   $('export').disabled = last === null;
   setBusy(false);
+}
+
+// ---- advanced
+
+const COMMAND_STATES = { // the names in the register table are those of the encoder firmware
+  0: 'Idle', 2: 'Page written', 3: 'Page refused, wrong CRC', 4: 'Firmware CRC failed', 5: 'Serial number written', 6: 'Serial number refused',
+  7: 'Key written', 8: 'Key refused', 9: 'Key empty', 10: 'Device ID written', 11: 'Device ID refused', 12: 'Page empty', 240: 'Busy, starting', 255: 'Busy, writing flash',
+};
+const UART_ERRORS = ['None', 'Wrong checksum', 'Queue full', 'BiSS error', 'BiSS write fault', 'BiSS read fault', 'Request without data', 'Wrong length', 'Unknown command', 'Wrong mode'];
+const BISS_FAULTS = ['None', 'No answer from the encoder', 'Write fault', 'Wrong CRC in the answer'];
+
+let isAdvanced = false;
+let advancedRun = 0; // stops the loop of the time before
+let states = {};
+const shownLines = {};
+
+/** Shows the states. Those that are not given stay as they are, and null means that they could not be read. */
+function showStates(changes) {
+  states = { ...states, ...changes };
+  const { command_state: command, error_flags: errors, sends_angle: sendsAngle, flashtool } = states;
+  const name = (names, value) => (value === 0 ? names[0] : `${value}: ${names[value] ?? 'Unknown'}`);
+  const flagNames = { ...FLAG_NAMES, FLAGS_STARTUP_ERROR: 'Startup error (staying in bootloader now)' };
+  const flags = errors?.flags.filter(({ set }) => set).map(({ bit, name: flag }) => `${bit}: ${flagNames[flag] ?? flag}`);
+  const rows = [
+    ['Command state', command && name(COMMAND_STATES, command.code), command && [3, 4, 6, 8, 11, 12].includes(command.code)],
+    ['Error flags', flags && (flags.join(', ') || 'None'), flags?.length > 0],
+    ['Angle', sendsAngle == null ? null : sendsAngle ? 'New angles arrive' : 'No new angle', sendsAngle === false],
+    // The FlashTool keeps these until it is reset, also when everything works again. So they are red only while the encoder cannot be read
+    ['Last BiSS fault', flashtool && name(BISS_FAULTS, flashtool.biss_fault), !command && flashtool?.biss_fault > 0],
+    ['Last UART error', flashtool && name(UART_ERRORS, flashtool.uart_error), !command && flashtool?.uart_error > 0],
+  ];
+  $('states').replaceChildren(...rows.map(([label, text, isBad]) => parent('tr', {},
+    element('th', { scope: 'row', ...(label.startsWith('Last') && { title: 'The FlashTool keeps it until it is reset' }) }, label), element('td', isBad ? { class: 'bad' } : {}, text ?? 'Not read'))));
+}
+
+/** Shows lines with their times, if they have changed. */
+function showLines(id, lines) {
+  const list = $(id);
+  const text = JSON.stringify(lines);
+  if (shownLines[id] === text) return; // so that a selected text stays selected
+  shownLines[id] = text;
+  list.replaceChildren(...lines.map(([time, text, kind]) => parent('li', kind ? { class: kind } : {}, element('span', {}, time), text)));
+}
+
+/** Keeps the advanced part up to date while it is shown. */
+async function followAdvanced() {
+  const kinds = { WARNING: 'warning', ERROR: 'bad' };
+  const run = ++advancedRun;
+  let statesAt = -Infinity; // the first time at once
+  while (isAdvanced && run === advancedRun) {
+    if (!document.hidden) {
+      await Promise.all([
+        get('/api/firmware').then(({ steps }) => {
+          showLines('steps', steps.map(({ time, text, is_bad: isBad }) => [time, text, isBad ? 'bad' : '']));
+        }).catch(() => {}),
+        get('/api/log').then(({ events }) => showLines('log', events.map(({ time, text, level }) => [time, text, kinds[level] ?? '']).reverse())).catch(() => {}),
+      ]);
+      if (!isBusy && performance.now() - statesAt > 1000) { // not during an update, because this uses the FlashTool
+        await get('/api/states').then(showStates, () => showStates({ command_state: null, error_flags: null, sends_angle: null, flashtool: null }));
+        statesAt = performance.now();
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+}
+
+function setAdvanced(on) {
+  isAdvanced = on;
+  sessionStorage.setItem('advanced', on ? 'yes' : 'no'); // until the browser tab is closed
+  $('advanced-switch').setAttribute('aria-pressed', on);
+  $('advanced').hidden = $('power-cycles').hidden = !on;
+  if (!on) return;
+  showStates({});
+  followAdvanced();
+}
+
+async function enterBootloader() {
+  $('update-state').hidden = true;
+  const failure = await change('Power cycling to the bootloader', '/api/bootloader');
+  if (failure && $('problem').hidden) showProblem(failure);
 }
 
 function exportReading() {
@@ -960,10 +1061,13 @@ for (const button of $('channels').children) {
     if (button.getAttribute('aria-pressed') === 'false') change('Selecting the channel', '/api/channel', { channel: Number(button.dataset.channel) });
   });
 }
+$('power-cycles').addEventListener('click', enterBootloader);
+$('advanced-switch').addEventListener('click', () => setAdvanced(!isAdvanced));
 $('update').addEventListener('click', () => $('update-files').click());
 $('update-files').addEventListener('change', updateFirmware);
 $('bank').append(...Array.from({ length: BANKS }, (_, bank) => element('option', { value: bank }, `Bank ${bank}: ${BANK_NAMES[bank] ?? 'User'}`)));
 $('bank').addEventListener('change', selectBank);
 $('export').addEventListener('click', exportReading);
 get('/api/version').then(({ library }) => { $('library').textContent = library; }, () => {}); // it stays a dash with an older server
+setAdvanced(sessionStorage.getItem('advanced') === 'yes');
 readAll();

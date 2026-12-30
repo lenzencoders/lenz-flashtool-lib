@@ -13,18 +13,20 @@ The events are ordinary log records of this package. Colours are used only in a 
 Author:
     LENZ ENCODERS, 2020-2026
 '''
+import collections
 import contextlib
 import logging
 import sys
 import time
 from pathlib import Path
-from typing import Iterator, List, TextIO, Tuple
+from typing import Deque, Dict, Iterator, List, TextIO, Tuple
 
 from .. import __version__
 from ..utils.banner import print_banner, use_colour
 from ..utils.termcolors import TermColors
 
 _LINK = '\033[38;5;75m' + TermColors.UNDERLINE
+_MAX_EVENTS = 200
 _ASCII = str.maketrans({'●': '*', '▲': '!', '✕': 'x', '→': '>', '′': "'", '″': '"', '°': ' '})
 _MARKS = {
     logging.INFO: ('●', TermColors.LightGreen),
@@ -81,13 +83,30 @@ class _EventHandler(logging.Handler):
             self.handleError(record)
 
 
+class EventLog(logging.Handler):
+    """Keeps the newest records for the log on the page."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._events: Deque[Dict[str, str]] = collections.deque(maxlen=_MAX_EVENTS)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        clock = time.strftime('%H:%M:%S', time.localtime(record.created))
+        self._events.append({'time': clock, 'level': record.levelname, 'text': record.getMessage()})
+
+    def newest(self) -> List[Dict[str, str]]:
+        """Returns the records, the oldest first."""
+        with self.lock:  # logging holds it during emit
+            return list(self._events)
+
+
 @contextlib.contextmanager
-def events_in_terminal() -> Iterator[None]:
-    """Shows the events of the web page, and only those, while the context is active."""
+def events_in_terminal(*others: logging.Handler) -> Iterator[None]:
+    """Shows the events of the web page, and only those, while the context is active. ``others`` get them too."""
     library = logging.getLogger('lenz_flashtool')
     webapp = logging.getLogger(__package__)
     # The FlashTool class logs its own errors. The page reports the same ones, so they would appear twice
-    handlers = ((library, logging.NullHandler()), (webapp, _EventHandler()))
+    handlers = ((library, logging.NullHandler()), (webapp, _EventHandler()), *((webapp, other) for other in others))
     level = webapp.level
     webapp.setLevel(logging.INFO)
     for logger, handler in handlers:

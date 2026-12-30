@@ -13,6 +13,8 @@ Author:
 '''
 import io
 import json
+import logging
+import re
 import threading
 import urllib.error
 import urllib.request
@@ -35,9 +37,10 @@ from lenz_flashtool.webapp import session as session_module
 from lenz_flashtool.webapp import settings as settings_module
 from lenz_flashtool.webapp.backups import BackupError, BackupFolder
 from lenz_flashtool.webapp.client import DamagedReplyError, EncoderClient, NoEncoderError, NoReplyError, ReadError
-from lenz_flashtool.webapp.console import events_in_terminal, print_start
+from lenz_flashtool.webapp.console import EventLog, events_in_terminal, print_start
 from lenz_flashtool.webapp.decode import decode_calibration_bank, decode_fixed_registers
-from lenz_flashtool.webapp.firmware import FirmwareFileError, FirmwareRefusedError, NotUpdatedError, parse_firmware
+from lenz_flashtool.webapp.firmware import (FirmwareFileError, FirmwareRefusedError, NoBootloaderError, NotUpdatedError,
+                                            parse_firmware)
 from lenz_flashtool.webapp.server import EncoderServer
 from lenz_flashtool.webapp.session import Connection, ConnectionFailedError, EncoderSession
 from lenz_flashtool.webapp.settings import NotSavedError, OldFirmwareError, OtherEncoderError
@@ -50,7 +53,8 @@ def no_delays(monkeypatch):
     """The simulated hardware needs no time to start."""
     monkeypatch.setattr(settings_module, '_FLASH_TIME', 0)
     monkeypatch.setattr(settings_module, '_WAIT_TIME', 0)
-    for name in ('_SETTLE_TIME', '_WRITE_TIME', '_MODE_TIME', '_POWER_OFF_TIME', '_START_TIME', '_BOOTLOADER_TIME'):
+    for name in ('_SETTLE_TIME', '_WRITE_TIME', '_MODE_TIME', '_POWER_OFF_TIME', '_CYCLE_TIME', '_START_TIME',
+                 '_BOOTLOADER_TIME'):
         monkeypatch.setattr(client_module, name, 0)
     for name in ('_BOOTLOADER_TIME', '_PAGE_SENT_TIME', '_PAGE_WRITE_TIME', '_RETRY_TIME', '_RUN_TIME', '_BUSY_TIME'):
         monkeypatch.setattr(firmware_module, name, 0)
@@ -949,6 +953,19 @@ class TestFirmware:
         encoder.write = changed
         return blocks
 
+    @staticmethod
+    def steps(session):
+        """The texts of the steps, those of faults with a "!"."""
+        steps = session.firmware_progress['steps']
+        assert all(re.fullmatch(r'\d\d:\d\d:\d\d', step['time']) for step in steps)
+        return ['!' * step['is_bad'] + step['text'] for step in steps]
+
+    @staticmethod
+    def hanging_port():
+        port = SimulatedPort()
+        port.encoders[2].hangs = True
+        return port
+
     def version(self, session):
         return session.read_registers()['fixed']['fields']['ProgramVer']['value']
 
@@ -958,7 +975,10 @@ class TestFirmware:
         assert self.version(session) == '0.1.15.0'
         assert not port.encoders[2].in_bootloader
         assert session.read_live()['angle']['crc_ok']
-        assert session.firmware_progress == {'stage': None}
+        assert session.firmware_progress['stage'] is None
+        assert self.steps(session) == [
+            'Files checked: 3 pages, 6 KB', 'Register values saved', 'Bootloader started', 'Pages 1 to 3 written',
+            'Encoder restarted', 'Version checked: 0.1.15.0']
         assert len(backups.find(self.SERIAL)) == 1
 
     def test_only_the_selected_encoder_is_updated(self):
@@ -1059,12 +1079,122 @@ class TestFirmware:
         assert port.encoders[2].in_bootloader
         flags = session.read_registers()['fixed']['fields']['ErrorFlags']['value']['flags']
         assert flags[0] == {'bit': 0, 'name': 'FLAGS_FW_CRC32_CHECK_FAIL', 'set': True}
-        with pytest.raises(NoEncoderError):
-            session.read_live()
+        assert session.read_states()['sends_angle'] is False
 
         damaged[0] = False
         session.update_firmware(2, self.SERIAL, self.NAME, *sample_firmware())
         assert self.version(session) == '0.1.15.0' and not port.encoders[2].in_bootloader
+
+    def test_steps_of_a_repeated_page(self):
+        port = SimulatedPort()
+        self.damage_blocks(port, lambda i: i == 40)
+        assert self.steps(self.update(port))[3:6] == [
+            'Page 1 written', '!Page 2 not written, attempt 1 of 3: FLASH_FW_CRC_FAULT', 'Pages 1 to 3 written']
+
+    def test_steps_of_a_failed_update(self):
+        port = SimulatedPort()
+        self.damage_blocks(port, lambda i: i >= 32)
+        session = session_with(port)
+        with pytest.raises(NotUpdatedError):
+            session.update_firmware(2, self.SERIAL, self.NAME, *sample_firmware())
+        assert self.steps(session)[-2:] == [
+            'Encoder restarted', '!Stopped: Flash page 7 was not confirmed: FLASH_FW_CRC_FAULT. 1 of 3 pages are written']
+        with pytest.raises(FirmwareFileError):
+            session.update_firmware(2, self.SERIAL, self.NAME, '', bytes(12))
+        assert len(self.steps(session)) == 1 and session.firmware_progress['stage'] is None
+
+    def test_missing_angle_after_the_update_is_a_step(self):
+        port = SimulatedPort()
+        port._angle_packet = lambda: bytes(6)
+        session = self.update(port)
+        assert self.steps(session)[-1].startswith('!No angle yet')
+
+    def test_angle_0_of_the_bootloader_is_no_angle(self, monkeypatch):
+        monkeypatch.setattr(settings_module, '_WAIT_TIME', 0)
+        port = self.hanging_port()
+        session = session_with(port)
+        client = EncoderClient(port)
+        session.start_bootloader()
+        assert client.read_angle().raw == 0 and not firmware_module._sends_angle(client)
+        session.restart_encoder()
+        session.update_firmware(2, self.SERIAL, self.NAME, *sample_firmware())
+        assert firmware_module._sends_angle(client)
+
+    def test_encoder_with_hanging_firmware_can_be_repaired(self):
+        port = self.hanging_port()
+        session = session_with(port)
+        with pytest.raises(NoEncoderError):
+            session.read_registers()
+        session.start_bootloader()
+        assert self.steps(session) == ['Power switched off and on 12 times', 'Bootloader started']
+        flags = session.read_registers()['fixed']['fields']['ErrorFlags']['value']['flags']
+        assert [flag['name'] for flag in flags if flag['set'] and flag['bit'] < 9] == ['FLAGS_STARTUP_ERROR']
+        session.update_firmware(2, self.SERIAL, self.NAME, *sample_firmware())
+        assert self.version(session) == '0.1.15.0'
+        assert session.read_live()['angle']['crc_ok']
+
+    def test_bootloader_starts_only_on_the_selected_channel(self):
+        port = SimulatedPort()
+        port.encoders[1].hangs = True
+        session = session_with(port)
+        session.select_mode('spi_spi')
+        session.select_channel(1)
+        session.start_bootloader()
+        assert port.encoders[1].in_bootloader and not port.encoders[2].in_bootloader
+
+    def test_working_firmware_keeps_running(self):
+        session = session_with(SimulatedPort())
+        with pytest.raises(NoBootloaderError):
+            session.start_bootloader()
+        assert self.steps(session)[-1].startswith('!Stopped: The encoder answers')
+        assert self.version(session) == '1.14.2.0'
+
+    def test_nothing_is_saved_in_the_bootloader(self, backups):
+        port = self.hanging_port()
+        session = session_with(port)
+        session.start_bootloader()
+        reading = session.read_registers()
+        empty = {name for name, field in reading['fixed']['fields'].items() if field['value'] is None}
+        assert empty == {'EncoderState', 'EncoderTemp', 'ExternalTemp', 'Vcc', 'FirstHarm', 'OutCfg', 'SignalAmp',
+                         'CalPhase', 'ExcPhase', 'CalParams'}
+        assert not any(reading['calibration']['bytes'])
+        writes = self.writes(port)
+        for change in (lambda: session.back_up(2, self.SERIAL), lambda: session.save_original_zero(2, self.SERIAL),
+                       lambda: session.save_zero(2, self.SERIAL), lambda: session.save_output(2, self.SERIAL, 20, 'CW')):
+            with pytest.raises(BackupError, match='bootloader'):
+                change()
+        assert not [write for write in writes if write[1] != BiSSBank.BSEL_REG_INDEX]
+        session.update_firmware(2, self.SERIAL, self.NAME, *sample_firmware())
+        assert self.steps(session)[1] == 'Register values not saved: they are empty in the bootloader'
+        assert not backups.path.exists()
+
+        backups.path.mkdir()
+        (backups.path / f'{self.SERIAL}_2026-12-31_01-19-48.json').write_text(json.dumps(reading))  # from an older version
+        assert backups.find(self.SERIAL) == []
+        with pytest.raises(BackupError):
+            session.restore(2, self.SERIAL, f'{self.SERIAL}_2026-12-31_01-19-48.json')
+
+    def test_states(self):
+        port = self.hanging_port()
+        session = session_with(port)
+        nothing = {'command_state': None, 'error_flags': None, 'sends_angle': None, 'flashtool': None}
+        assert session.read_states() == nothing  # no connection yet
+        with pytest.raises(NoEncoderError):
+            session.read_registers()
+        assert session.read_states() == {**nothing, 'flashtool': {'uart_error': 0, 'biss_fault': 0}}
+        session.start_bootloader()
+        states = session.read_states()
+        assert states['error_flags']['flags'][2]['set'] and states['command_state']['code'] == 0
+        assert session.read_live()['angle']['raw'] == 0  # it answers, but this is not an angle
+        assert states['sends_angle'] is False
+        session.update_firmware(2, self.SERIAL, self.NAME, *sample_firmware())
+        assert session.read_states()['sends_angle'] is True
+
+    def test_no_bootloader_without_an_encoder(self):
+        port = SimulatedPort()
+        port.encoders[2] = None
+        with pytest.raises(NoEncoderError):
+            session_with(port).start_bootloader()
 
     def test_lost_write_command_is_found_at_the_end(self):
         port = SimulatedPort()
@@ -1147,6 +1277,28 @@ class TestTerminal:
     def events(capsys):
         """The printed lines without the time."""
         return [line.split(maxsplit=1)[1] for line in capsys.readouterr().out.splitlines()]
+
+    def test_log_for_the_page(self, capsys):
+        log = EventLog()
+        with events_in_terminal(log):
+            logging.getLogger('lenz_flashtool.webapp.session').warning('No encoder: %s', 'cable')
+            for i in range(200):
+                logging.getLogger('lenz_flashtool.webapp').info('Event %d', i)
+            events = log.newest()
+        assert len(events) == 200 and events[-1]['text'] == 'Event 199' and events[0]['level'] == 'INFO'
+        logging.getLogger('lenz_flashtool.webapp').error('Later')
+        assert log.newest() == events
+
+    def test_states_do_not_hide_a_lost_encoder(self, capsys):
+        port = SimulatedPort()
+        session = session_with(port)
+        session.read_registers()
+        port.encoders[2] = None
+        for _ in range(3):
+            with pytest.raises(NoEncoderError):
+                session.read_live()
+            session.read_states()
+        assert any('No encoder on channel 2' in event for event in self.events(capsys))
 
     def test_connection_and_encoder_are_shown_once(self, capsys):
         session = session_with(SimulatedPort())
@@ -1400,12 +1552,32 @@ class TestServer:
         assert self.post(serve(port), '/api/output', json.dumps(request).encode())[0] == 400
         assert commands == []
 
+    def test_bootloader_can_be_started(self, serve):
+        port = TestFirmware.hanging_port()
+        url = serve(port)
+        assert self.get(url + '/api/registers')[0] == 503
+        assert self.post(url, '/api/bootloader')[0] == 200
+        assert self.get(url + '/api/registers')[0] == 200
+        assert json.loads(self.get(url + '/api/firmware')[1])['steps'][-1]['text'] == 'Bootloader started'
+
+    def test_states_and_log(self, serve):
+        url = serve(SimulatedPort())
+        assert json.loads(self.get(url + '/api/states')[1])['flashtool'] is None
+        assert self.get(url + '/api/registers')[0] == 200
+        assert json.loads(self.get(url + '/api/states')[1])['sends_angle'] is True
+        assert json.loads(self.get(url + '/api/log')[1]) == {'events': []}
+
+    def test_working_firmware_is_reported(self, serve):
+        status, body = self.post(serve(SimulatedPort()), '/api/bootloader')
+        assert status == 503 and json.loads(body)['error'] == 'no_bootloader'
+
     def test_firmware_can_be_updated(self, serve):
         url = serve(SimulatedPort())
         text, nonce = sample_firmware(pages=31)
         request = {'channel': 2, 'serial': '1F07A3', 'name': TestFirmware.NAME, 'text': text, 'nonce': nonce.hex()}
         assert self.post(url, '/api/firmware', json.dumps(request).encode())[0] == 200
-        assert json.loads(self.get(url + '/api/firmware')[1]) == {'stage': None}
+        status = json.loads(self.get(url + '/api/firmware')[1])
+        assert status['stage'] is None and status['steps'][-1]['text'] == 'Version checked: 0.1.15.0'
         fields = json.loads(self.get(url + '/api/registers')[1])['fixed']['fields']
         assert fields['ProgramVer']['value'] == '0.1.15.0'
         status, body = self.post(url, '/api/firmware', json.dumps({**request, 'text': 'text'}).encode())
