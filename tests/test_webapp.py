@@ -25,16 +25,19 @@ import serial
 from lenz_flashtool import __version__
 from lenz_flashtool.biss import FIXED_REGISTERS, BiSSBank, cli
 from lenz_flashtool.biss.commands import biss_commands
-from lenz_flashtool.flashtool import FlashTool
+from lenz_flashtool.flashtool import FlashTool, operations
 from lenz_flashtool.flashtool.hex_utils import generate_byte_line
-from lenz_flashtool.testing import SimulatedEncoder, SimulatedPort
+from lenz_flashtool.flashtool.uart import UartCmd
+from lenz_flashtool.testing import SimulatedEncoder, SimulatedPort, sample_firmware
 from lenz_flashtool.webapp import client as client_module
+from lenz_flashtool.webapp import firmware as firmware_module
 from lenz_flashtool.webapp import session as session_module
 from lenz_flashtool.webapp import settings as settings_module
 from lenz_flashtool.webapp.backups import BackupError, BackupFolder
 from lenz_flashtool.webapp.client import DamagedReplyError, EncoderClient, NoEncoderError, NoReplyError, ReadError
 from lenz_flashtool.webapp.console import events_in_terminal, print_start
 from lenz_flashtool.webapp.decode import decode_calibration_bank, decode_fixed_registers
+from lenz_flashtool.webapp.firmware import FirmwareFileError, FirmwareRefusedError, NotUpdatedError, parse_firmware
 from lenz_flashtool.webapp.server import EncoderServer
 from lenz_flashtool.webapp.session import Connection, ConnectionFailedError, EncoderSession
 from lenz_flashtool.webapp.settings import NotSavedError, OldFirmwareError, OtherEncoderError
@@ -49,6 +52,8 @@ def no_delays(monkeypatch):
     monkeypatch.setattr(settings_module, '_WAIT_TIME', 0)
     for name in ('_SETTLE_TIME', '_WRITE_TIME', '_MODE_TIME', '_POWER_OFF_TIME', '_START_TIME', '_BOOTLOADER_TIME'):
         monkeypatch.setattr(client_module, name, 0)
+    for name in ('_BOOTLOADER_TIME', '_PAGE_SENT_TIME', '_PAGE_WRITE_TIME', '_RETRY_TIME', '_RUN_TIME', '_BUSY_TIME'):
+        monkeypatch.setattr(firmware_module, name, 0)
 
 
 def port_with(change):
@@ -906,6 +911,230 @@ class TestBackups:
         assert backups.find(self.SERIAL) == [] and not backups.path.exists()
 
 
+class TestFirmware:
+    NAME = 'SAB039_0_1_15_0.hex'
+    SERIAL = '1F07A3'
+
+    def update(self, port, name=NAME, files=None):
+        text, nonce = files or sample_firmware()
+        session = session_with(port)
+        session.update_firmware(2, self.SERIAL, name, text, nonce)
+        return session
+
+    @staticmethod
+    def writes(port):
+        """A list that grows with the address and data of every register write."""
+        writes = []
+        write = port.write
+
+        def record(frame):
+            if frame[3] == UartCmd.HEX_WRITE_CMD:
+                writes.append(bytes(frame[1:-1]))
+            return write(frame)
+        port.write = record
+        return writes
+
+    @staticmethod
+    def damage_blocks(port, is_damaged):
+        """Changes a byte of the blocks for which ``is_damaged(number of the block since the start)`` is true."""
+        encoder, blocks = port.encoders[2], []
+        write = encoder.write
+
+        def changed(address, data, time_s):
+            if len(data) == 65:
+                blocks.append(data)
+                if is_damaged(len(blocks) - 1):
+                    data = bytes([data[0] ^ 1]) + data[1:]
+            write(address, data, time_s)
+        encoder.write = changed
+        return blocks
+
+    def version(self, session):
+        return session.read_registers()['fixed']['fields']['ProgramVer']['value']
+
+    def test_update(self, backups):
+        port = SimulatedPort()
+        session = self.update(port)
+        assert self.version(session) == '0.1.15.0'
+        assert not port.encoders[2].in_bootloader
+        assert session.read_live()['angle']['crc_ok']
+        assert session.firmware_progress == {'stage': None}
+        assert len(backups.find(self.SERIAL)) == 1
+
+    def test_only_the_selected_encoder_is_updated(self):
+        port = SimulatedPort()
+        session = session_with(port)
+        session.select_mode('spi_spi')
+        session.select_channel(1)
+        session.update_firmware(1, '1F025C', self.NAME, *sample_firmware())
+        assert self.version(session) == '0.1.15.0'
+        session.select_channel(2)
+        assert self.version(session) == '1.14.2.0'
+
+    def test_sends_the_same_as_the_library(self, monkeypatch, tmp_path):
+        class LibraryPort(SimulatedPort):
+            in_waiting = property(lambda self: len(self._input))
+            reset_output_buffer = reset_input_buffer = SimulatedPort.flush
+
+            def write(self, frame):
+                self._input.clear()  # the library clears the input after a request, when this port has answered already
+                return super().write(frame)
+
+        text, nonce = sample_firmware(pages=4)
+        (tmp_path / self.NAME).write_text(text)
+        (tmp_path / self.NAME.replace('.hex', '_nonce.bin')).write_bytes(nonce)
+        ports = [LibraryPort(), SimulatedPort()]
+        expected, sent = [self.writes(port) for port in ports]
+        with monkeypatch.context() as patch:
+            tool = object.__new__(FlashTool)
+            tool._port = ports[0]
+            patch.setattr(operations, 'FlashTool', lambda: tool)
+            patch.setattr(operations, 'sleep', lambda seconds: None)
+            patch.setattr('time.sleep', lambda seconds: None)
+            patch.setattr(FlashTool, 'close', lambda self: None)
+            operations.biss_send_hex(str(tmp_path / self.NAME))
+        self.update(ports[1], files=(text, nonce))
+
+        assert len(expected) > 4 * 32
+        first = next(i for i, frame in enumerate(sent) if frame == expected[0])  # after the backup
+        assert sent[first:] == expected
+        assert not ports[0].encoders[2].in_bootloader
+
+    def progress(self, port):
+        """Updates the firmware and returns the different steps that the page can see meanwhile, without the block numbers."""
+        session = session_with(port)
+        seen = []
+        write = port.write
+
+        def record(frame):
+            progress = session.firmware_progress
+            if progress['stage']:
+                assert (progress['pages'], progress['blocks'], progress['attempts']) == (3, 32, 3)
+                seen.append(tuple(progress[name] for name in ('stage', 'written', 'attempt', 'block')))
+            return write(frame)
+        port.write = record
+        session.update_firmware(2, self.SERIAL, self.NAME, *sample_firmware())
+        blocks = [block for stage, written, _, block in seen if (stage, written) == ('sending', 0)]
+        assert blocks == sorted(blocks) and set(blocks) == set(range(32))
+        assert {block for stage, _, _, block in seen if stage == 'writing'} == {32}
+        return list(dict.fromkeys(step[:3] for step in seen))
+
+    def test_progress(self):
+        pages = [(stage, written, 1) for written in range(3) for stage in ('sending', 'writing')]
+        assert self.progress(SimulatedPort()) == [('saving', 0, 1), ('starting', 0, 1), *pages, ('restarting', 3, 1)]
+
+    def test_progress_of_a_repeated_page(self):
+        port = SimulatedPort()
+        self.damage_blocks(port, lambda i: i == 40)
+        assert self.progress(port)[4:9] == [
+            ('sending', 1, 1), ('writing', 1, 1), ('sending', 1, 2), ('writing', 1, 2), ('sending', 2, 1)]
+
+    @pytest.mark.parametrize('name', ['anything.hex', 'HAB039R_3_1_15_0.hex', 'SAB039_1_15_0.hex'])
+    def test_names_are_not_refused(self, name):
+        assert self.version(self.update(SimulatedPort(), name)) == '0.1.15.0'
+
+    def test_damaged_page_is_sent_again(self):
+        port = SimulatedPort()
+        blocks = self.damage_blocks(port, lambda i: i == 40)
+        assert self.version(self.update(port)) == '0.1.15.0'
+        assert len(blocks) == 4 * 32
+
+    def test_refused_firmware_changes_nothing(self):
+        port = SimulatedPort()
+        blocks = self.damage_blocks(port, lambda i: True)
+        session = session_with(port)
+        with pytest.raises(FirmwareRefusedError, match='FLASH_FW_CRC_FAULT'):
+            session.update_firmware(2, self.SERIAL, self.NAME, *sample_firmware())
+        assert len(blocks) == 3 * 32
+        assert self.version(session) == '1.14.2.0'
+        assert session.read_live()['angle']['crc_ok']
+
+    def test_failed_update_can_be_repeated(self):
+        port = SimulatedPort()
+        session = session_with(port)
+        damaged = [True]
+        self.damage_blocks(port, lambda i: damaged[0] and i >= 32)
+        with pytest.raises(NotUpdatedError, match='1 of 3 pages'):
+            session.update_firmware(2, self.SERIAL, self.NAME, *sample_firmware())
+        assert port.encoders[2].in_bootloader
+        flags = session.read_registers()['fixed']['fields']['ErrorFlags']['value']['flags']
+        assert flags[0] == {'bit': 0, 'name': 'FLAGS_FW_CRC32_CHECK_FAIL', 'set': True}
+        with pytest.raises(NoEncoderError):
+            session.read_live()
+
+        damaged[0] = False
+        session.update_firmware(2, self.SERIAL, self.NAME, *sample_firmware())
+        assert self.version(session) == '0.1.15.0' and not port.encoders[2].in_bootloader
+
+    def test_lost_write_command_is_found_at_the_end(self):
+        port = SimulatedPort()
+        encoder = port.encoders[2]
+        write_page, calls = encoder._write_page, []
+        encoder._write_page = lambda: calls.append(1) if len(calls) == 1 else (calls.append(1), write_page())
+        with pytest.raises(NotUpdatedError, match='FW_CRC32_CHECK_FAIL'):
+            self.update(port)
+
+    def test_encoder_that_ignores_the_bootloader_command(self):
+        port = SimulatedPort()
+        port.encoders[2]._start_bootloader = lambda: None
+        with pytest.raises(NotUpdatedError, match='IDLE. 0 of 3'):
+            self.update(port)
+
+    def test_other_version_than_in_the_name(self):
+        with pytest.raises(NotUpdatedError, match='1.15.0, expected 1.15.1'):
+            self.update(SimulatedPort(), 'SAB039_0_1_15_1.hex')
+
+    def test_unplugged_during_the_update(self):
+        port = SimulatedPort()
+
+        def unplug(i):
+            if i == 40:
+                port.encoders[2] = None
+            return False
+        self.damage_blocks(port, unplug)
+        with pytest.raises(NotUpdatedError):
+            self.update(port)
+
+    @pytest.mark.parametrize('damage', [
+        lambda lines: [],
+        lambda lines: ['text'],
+        lambda lines: lines[:1] + [lines[1][:20] + ('0' if lines[1][20] != '0' else '1') + lines[1][21:]] + lines[2:],
+        lambda lines: lines[:5] + lines[6:],
+        lambda lines: lines[:50],
+        lambda lines: lines[:33] + lines[34:],
+        lambda lines: lines[:3] + [lines[4], lines[3]] + lines[5:],
+        lambda lines: lines[:-1] + lines[:34],
+        lambda lines: [line[1:] for line in lines],
+        lambda lines: [':10000000214601360121470136007EFE09D2190150'],
+    ])
+    def test_damaged_file_is_not_sent(self, damage, backups):
+        text, nonce = sample_firmware()
+        port = SimulatedPort()
+        writes = self.writes(port)
+        with pytest.raises(FirmwareFileError):
+            self.update(port, files=('\n'.join(damage(text.splitlines())), nonce))
+        assert writes == [] and backups.find(self.SERIAL) == []
+
+    @pytest.mark.parametrize('nonce', [b'', bytes(3), bytes(16)])
+    def test_damaged_nonce_is_not_sent(self, nonce):
+        with pytest.raises(FirmwareFileError, match='nonce'):
+            parse_firmware(self.NAME, sample_firmware()[0], nonce)
+
+    def test_nothing_is_changed_without_a_backup(self, backups):
+        backups.path.write_text('a file where the folder should be')
+        port = SimulatedPort()
+        with pytest.raises(BackupError):
+            self.update(port)
+        assert not port.encoders[2].in_bootloader
+
+    @pytest.mark.parametrize('channel, serial', [(1, '1F07A3'), (2, '1F025C'), (2, None)])
+    def test_another_encoder_is_not_touched(self, channel, serial):
+        port = SimulatedPort()
+        with pytest.raises(OtherEncoderError):
+            session_with(port).update_firmware(channel, serial, self.NAME, *sample_firmware())
+        assert not port.encoders[2].in_bootloader
+
+
 class TestTerminal:
     SERIAL = TestSettings.SERIAL
 
@@ -1169,6 +1398,28 @@ class TestServer:
         commands = commands_sent_to(port)
         request = {'channel': 2, 'serial': '1F07A3', 'resolution': 20, 'direction': 'CW', 'offset': offset}
         assert self.post(serve(port), '/api/output', json.dumps(request).encode())[0] == 400
+        assert commands == []
+
+    def test_firmware_can_be_updated(self, serve):
+        url = serve(SimulatedPort())
+        text, nonce = sample_firmware(pages=31)
+        request = {'channel': 2, 'serial': '1F07A3', 'name': TestFirmware.NAME, 'text': text, 'nonce': nonce.hex()}
+        assert self.post(url, '/api/firmware', json.dumps(request).encode())[0] == 200
+        assert json.loads(self.get(url + '/api/firmware')[1]) == {'stage': None}
+        fields = json.loads(self.get(url + '/api/registers')[1])['fixed']['fields']
+        assert fields['ProgramVer']['value'] == '0.1.15.0'
+        status, body = self.post(url, '/api/firmware', json.dumps({**request, 'text': 'text'}).encode())
+        assert status == 503 and json.loads(body)['error'] == 'firmware_file'
+
+    @pytest.mark.parametrize('change', [{'name': None}, {'text': 1}, {'nonce': 'xy'}, {'nonce': None}, {'channel': 3}])
+    def test_invalid_firmware_requests(self, serve, change):
+        request = {'channel': 2, 'serial': '1F07A3', 'name': 'a.hex', 'text': '', 'nonce': '', **change}
+        assert self.post(serve(SimulatedPort()), '/api/firmware', json.dumps(request).encode())[0] == 400
+
+    def test_other_websites_cannot_update_the_firmware(self, serve):
+        port = SimulatedPort()
+        commands = commands_sent_to(port)
+        assert self.post(serve(port), '/api/firmware', b'{}', origin='http://example.com')[0] == 403
         assert commands == []
 
     def test_unknown_post_path(self, serve):

@@ -114,6 +114,17 @@ tr:first-child > * { border-top-color: var(--ink) }
 #settings div div { display: flex; gap: 8px }
 #settings button { flex: 1 1 auto; padding: 0 8px }
 #settings #offset-note { margin: 0; color: var(--bad) }
+#firmware > div { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; align-items: center; border-top: 1px solid var(--ink); padding-top: 10px }
+#firmware p { font-size: 13px; color: var(--mid) }
+#update-state { grid-column: 1 / -1 }
+#update-state p { display: flex; justify-content: space-between; gap: 12px }
+#update-state b { color: var(--ink); font-size: 14px } #update-state span { text-align: right }
+#update-state .again, #update-state .again b { color: var(--bad) }
+progress { display: block; margin: 5px 0 12px; appearance: none; width: 100%; height: 8px; border: 0; background: var(--rule) }
+progress::-webkit-progress-bar { background: var(--rule) }
+progress::-webkit-progress-value { background: var(--bar, var(--blue)) }
+progress::-moz-progress-bar { background: var(--bar, var(--blue)) }
+#page-progress { --bar: #5aa0f5 } .again + #page-progress { --bar: var(--bad) } #update-progress { margin-bottom: 0 }
 #backups div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; border-top: 1px solid var(--ink); padding-top: 10px }
 #backups button { padding: 0 8px }
 #settings p, #backups p { margin-top: 10px; font-size: 13px; color: var(--mid); overflow-wrap: anywhere }

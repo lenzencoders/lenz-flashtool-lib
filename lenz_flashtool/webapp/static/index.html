@@ -88,6 +88,19 @@
         <section><h2>Encoder state <small id="state-code"></small></h2><table id="state"></table></section>
         <section><h2>Error flags <small id="flags-code"></small></h2><ol id="flags"></ol></section>
         <section><h2>Command</h2><table id="command"></table></section>
+        <section id="firmware"><h2>Firmware update</h2>
+          <div>
+            <button id="update">Choose files</button>
+            <p id="update-note">Choose the .hex file and its _nonce.bin file together.</p>
+            <input id="update-files" type="file" accept=".hex,.bin" multiple hidden>
+            <div id="update-state" hidden>
+              <p id="update-page"><b></b> <span></span></p>
+              <progress id="page-progress" aria-label="This page"></progress>
+              <p id="update-overall"><b></b> <span></span></p>
+              <progress id="update-progress" aria-label="Overall"></progress>
+            </div>
+          </div>
+        </section>
       </div>
       <div>
         <section id="amplitude-section"><h2>Amplitude calibration</h2><div id="amplitude"></div></section>

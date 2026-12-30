@@ -25,6 +25,7 @@ from ..testing.simulated_port import SimulatedPort
 from .backups import BackupError, BackupFolder
 from .client import BANKS, DEFAULT_MODE, MODES, DamagedReplyError, EncoderClient, NoEncoderError, NoReplyError, ReadError
 from .decode import decode_calibration_bank, decode_fixed_registers, is_blank
+from .firmware import FirmwareFileError, FirmwareRefusedError, NotUpdatedError, Progress, parse_firmware, update_firmware
 from .settings import NotSavedError, OldFirmwareError, OtherEncoderError, expect_encoder, save_settings, save_zero
 
 logger = logging.getLogger(__name__)
@@ -50,7 +51,12 @@ _PROBLEMS = {
     OldFirmwareError: 'Nothing changed, needs firmware 1.14 or newer',
     BackupError: 'Nothing changed, no backup',
     NotSavedError: 'Change not confirmed',
+    FirmwareFileError: 'Nothing changed, firmware file not usable',
+    FirmwareRefusedError: 'Firmware refused by the encoder',
+    NotUpdatedError: 'Firmware update failed',
 }
+
+_SERIOUS = (ConnectionFailedError, NotSavedError, NotUpdatedError)
 
 
 class Connection(NamedTuple):
@@ -105,6 +111,7 @@ class EncoderSession:
         self._current_ma: Optional[float] = None
         self._current_read_at = 0.0
         self._live_failures = 0
+        self._update: Optional[Progress] = None
         self._logged_problem: Optional[str] = None
         self._logged_encoder: Optional[str] = None
 
@@ -117,6 +124,12 @@ class EncoderSession:
         are None until ``read_versions``.
         """
         return {'channel': self._channel, 'mode': self._mode, 'versions': self._versions}
+
+    @property
+    def firmware_progress(self) -> Dict[str, Any]:
+        """The fields of ``firmware.Progress``. While no firmware is being updated there is only ``stage``, which is None."""
+        progress = self._update
+        return {'stage': None} if progress is None else progress._asdict()
 
     def select_channel(self, channel: int) -> None:
         """Selects the channel to read, 1 or 2. The mode stays as it is, also if channel 1 cannot be read in it."""
@@ -184,6 +197,36 @@ class EncoderSession:
         """Saves the resolution, direction and zero offset of a backup in the encoder. Raises like ``save_output``."""
         self._save_settings(channel, serial, lambda: self._backups.settings(name, serial))
 
+    def update_firmware(self, channel: int, serial: Optional[str], name: str, text: str, nonce: bytes) -> None:
+        """
+        Updates the firmware of the encoder, which takes about 4 seconds for each page of 2 KB.
+
+        Args:
+            channel: The channel of the encoder.
+            serial: The serial number that the encoder must have.
+            name: The name of the encrypted HEX file.
+            text: Its content.
+            nonce: The content of its nonce file.
+
+        Raises:
+            FirmwareFileError: If a file is damaged. Nothing is changed then, and neither after an OtherEncoderError.
+            FirmwareRefusedError: If the encoder does not accept this firmware.
+            NotUpdatedError: If it is not certain that the encoder runs the new firmware.
+        """
+        def report(progress: Progress) -> None:
+            self._update = progress
+
+        def action(client: EncoderClient) -> None:
+            firmware = parse_firmware(name, text, nonce)
+            self._expect_channel(channel)
+            logger.info('Firmware update started: %s, %d pages', name, len(firmware.pages))
+            update_firmware(client, channel, serial, firmware, lambda: self._back_up(client), report)
+        try:
+            self._run(action)
+        finally:
+            self._update = None
+        logger.info('Firmware updated: %s', name)
+
     def list_backups(self, serial: Optional[str]) -> Dict[str, Any]:
         """Returns the backups of an encoder, the latest first, and the folder. This does not use the FlashTool."""
         return {'folder': str(self._backups.path), 'backups': self._backups.find(serial)}
@@ -213,6 +256,8 @@ class EncoderSession:
 
     def close(self) -> None:
         """Selects channel 2 again and closes the port. The next read opens it again."""
+        if self._update is not None:
+            logger.warning('Waiting until the firmware update has ended')
         with self._lock:
             if self._connection is not None and self._channel != DEFAULT_CHANNEL:
                 try:
@@ -254,7 +299,7 @@ class EncoderSession:
                 return
         title = _PROBLEMS[type(error)].format(channel=self._channel)
         if title != self._logged_problem:
-            level = logging.ERROR if isinstance(error, (ConnectionFailedError, NotSavedError)) else logging.WARNING
+            level = logging.ERROR if isinstance(error, _SERIOUS) else logging.WARNING
             logger.log(level, '%s: %s', title, error)
         self._logged_problem = title
         self._logged_encoder = None  # say so when it is back

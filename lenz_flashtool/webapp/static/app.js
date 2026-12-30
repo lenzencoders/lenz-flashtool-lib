@@ -24,6 +24,11 @@ const PROBLEMS = {
   other_encoder: 'Nothing was changed: this is not the encoder that the page showed before. Check the values, then try again.',
   old_firmware: 'Nothing was changed: these settings need encoder firmware 1.14 or newer.',
   not_saved: 'The change is not confirmed. The page shows what the encoder reports now. Check it before you try again.',
+  firmware_files: 'Nothing was changed: choose two files together, the .hex file and the _nonce.bin file that belongs to it.',
+  firmware_file: 'Nothing was changed: the firmware files are damaged or not complete.',
+  firmware_refused: 'The encoder refused this firmware and keeps the old one. It is probably for another encoder model, or the nonce file belongs to other firmware.',
+  not_updated: 'The firmware update is not confirmed. If the encoder does not work, choose the files again and repeat the update.',
+  no_firmware: 'The encoder has no working firmware, so it sends no angle. Choose the firmware files again and repeat the update.',
   old_server: 'Nothing was changed: the local server is older than this page. Stop it with Ctrl+C in the terminal, start it again, then reload the page.',
   server: 'The local server has stopped. Start it again in the terminal, then read again.',
 };
@@ -116,6 +121,7 @@ async function get(path, options) {
 function showProblem(error) {
   $('problem').hidden = !error;
   if (!error) return;
+  if (error.code === 'no_encoder' && last && error.channel === last.channel && hasNoFirmware()) error.code = 'no_firmware';
   const hint = error.code === 'no_encoder' && (MODE_HINTS[error.mode] ?? (error.channel === 1 && error.mode !== 'spi_spi' && CHANNEL_1_HINT));
   const text = hint || (PROBLEMS[error.code] ?? 'Reading failed. Read again.');
   $('problem').replaceChildren(text, ...(error.message ? [element('small', {}, error.message)] : []));
@@ -520,6 +526,7 @@ let last = null;
 
 function setBusy(busy) {
   for (const button of [$('read'), $('reboot'), $('mode'), $('versions'), $('reset'), ...$('channels').children]) button.disabled = busy;
+  $('update').disabled = busy || last === null; // also if the values are old: an encoder without firmware must be repairable
   $('bank').disabled = busy || last === null || $('values').classList.contains('old');
   lockSettings(busy);
 }
@@ -592,14 +599,15 @@ async function rebootEncoder() {
 
 const POWER_WARNING = 'Do not do it while an encoder is in use or being calibrated.';
 
-/** Changes a setting of the encoder that the page shows. The server refuses if another one is connected. */
+/** Changes the encoder that the page shows. The server refuses if another one is connected. Resolves to the error, if any. */
 async function changeEncoder(status, path, content = {}, unknownProblem = 'not_saved') {
   const { channel, fixed } = last;
   const failure = await change(status, path, { channel, serial: fixed.fields.SerialNum.value, ...content });
   if (failure && $('problem').hidden) {
-    const isKnown = ['other_encoder', 'old_firmware', 'old_server', 'backup'].includes(failure.code);
+    const isKnown = ['other_encoder', 'old_firmware', 'old_server', 'backup', 'firmware_file', 'firmware_refused', 'not_updated'].includes(failure.code);
     showProblem(isKnown ? failure : new ReadingError(unknownProblem, { detail: failure.message }));
   }
+  return failure;
 }
 
 const saveText = () => `A backup is written first. This writes to the flash memory of encoder ${last.fixed.fields.SerialNum.value ?? 'without serial number'} on channel ${last.channel} and restarts it. ${POWER_WARNING}`;
@@ -635,6 +643,127 @@ async function saveSettings() {
 async function restoreOriginalZero() {
   if (await ask('Restore the original zero?', `${zeroChange(0)}\n\n${saveText()}`, 'Restore')) {
     await changeEncoder('Restoring the original zero', '/api/original-zero');
+  }
+}
+
+// ---- firmware
+
+const hasNoFirmware = () => last.fixed.fields.ErrorFlags.value.flags.some(({ name, set }) => set && name === 'FLAGS_FW_CRC32_CHECK_FAIL');
+
+/** What the file name says, for example "HAB039R_3_1_0_6.hex". The numbers are the encoder type and the version. */
+function firmwareName(name) {
+  const [, type, version] = name.match(/(?:_(\d+))?_(\d+_\d+_\d+)\.hex$/i) ?? [];
+  return { model: name.match(/^[A-Z]{3}\d{3}/i)?.[0].toUpperCase(), type, version: version?.replaceAll('_', '.') };
+}
+
+function updateText(name, bytes) {
+  const { fields } = last.fixed;
+  const [type, ...numbers] = fields.ProgramVer.value.split('.');
+  const encoderType = fields.BootloaderVer.value.split('.')[0]; // it is right even if the firmware is damaged
+  const device = fields.DevID.value;
+  const file = firmwareName(name);
+  const version = file.version ? `${file.type ?? type}.${file.version}` : 'not in the file name';
+  const isSame = file.version === numbers.join('.') && !hasNoFirmware();
+  const others = [];
+  if (file.model && device && file.model !== device) others.push(`model ${file.model}, but this encoder is ${device}`);
+  if (file.type && file.type !== encoderType) others.push(`type ${file.type}, but this encoder has type ${encoderType}`);
+  const minutes = Math.max(1, Math.ceil(bytes / 4600 * 4 / 60)); // a page takes 4 s and has about 4600 characters
+  return [
+    `File: ${name}\nProgram version: ${fields.ProgramVer.value} → ${version}.${isSame ? ' The encoder has this version already.' : ''}`,
+    ...(others.length ? [`Check the file. Its name says ${others.join(', and ')}.`] : []),
+    `This takes up to ${minutes} min. Do not unplug anything and do not stop the server until it is done. If it is interrupted, the encoder does not work until the update is repeated.`,
+    'The present firmware cannot be read out or backed up. To go back to it, you need its files. Only the register values are saved to a file first.',
+    `This changes encoder ${fields.SerialNum.value ?? 'without serial number'} on channel ${last.channel} and restarts it. ${POWER_WARNING}`,
+  ].join('\n\n');
+}
+
+const UPDATE_STAGES = { saving: 'Saving the register values', starting: 'Starting the bootloader', restarting: 'Restarting the encoder' };
+
+/** One of the two rows of the progress: its text on the left and right, and how much of its bar is filled, 0 to 1. */
+function showUpdateRow(row, bar, title, detail, part) {
+  $(row).querySelector('b').textContent = title;
+  $(row).querySelector('span').textContent = detail;
+  $(bar).value = part;
+}
+
+/** Shows the progress of an update until ``stop`` is called with the new version, or without one after a failure. */
+function followUpdate() {
+  const startedAt = performance.now();
+  let pageTime = 4000; // in ms, until a page has been timed
+  let pageAt = startedAt;
+  let stageAt = startedAt;
+  let before = {};
+  let isRunning = true;
+
+  const show = (progress) => {
+    const { stage, pages, written, block, blocks, attempt, attempts } = progress;
+    const now = performance.now();
+    if (stage !== before.stage) stageAt = now;
+    if (stage === 'sending' && (before.stage !== 'sending' || written !== before.written)) {
+      if (written > before.written && before.attempt === 1) pageTime = (now - pageAt) / (written - before.written);
+      pageAt = now;
+    }
+    before = progress;
+    const isPage = !(stage in UPDATE_STAGES);
+    const isAgain = isPage && attempt > 1;
+    // The encoder does not say how far it is with writing, so that half of the page follows the clock
+    const part = (block / blocks + (stage === 'writing' ? Math.min(1, (now - stageAt) / (pageTime / 2)) : 0)) / 2;
+    const left = Math.ceil(((pages - written - part) * pageTime + 1000) / 1000);
+    const step = stage === 'writing' ? (isAgain ? 'writing to flash' : 'Writing to flash memory') : `${isAgain ? 'b' : 'B'}lock ${block} of ${blocks}`;
+    $('update-page').classList.toggle('again', isAgain);
+    showUpdateRow('update-page', 'page-progress', isPage ? `Page ${written + 1}${isAgain ? ' again' : ''}` : UPDATE_STAGES[stage],
+      isPage ? `${isAgain ? `Attempt ${attempt} of ${attempts}, ` : ''}${step}` : '', isPage ? block / blocks : written / pages);
+    showUpdateRow('update-overall', 'update-progress', 'Overall',
+      `${written} of ${pages} pages written, about ${left < 100 ? `${left} s` : `${Math.ceil(left / 60)} min`} left`, (written + part) / pages);
+    $('status').textContent = `Updating the firmware${isPage ? `: page ${written + 1} of ${pages}` : ''}`;
+  };
+
+  const follow = async () => {
+    while (isRunning) {
+      const progress = await get('/api/firmware').catch(() => ({ stage: null }));
+      if (isRunning && progress.stage) show(progress);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  };
+
+  const setRunning = (running) => {
+    isRunning = running;
+    $('update').hidden = $('update-note').hidden = running;
+  };
+  $('update-page').classList.remove('again');
+  showUpdateRow('update-page', 'page-progress', 'Checking the files', '', 0);
+  showUpdateRow('update-overall', 'update-progress', 'Overall', '', 0);
+  $('update-state').hidden = false;
+  setRunning(true);
+  follow();
+  return (version) => {
+    setRunning(false);
+    $('update-state').hidden = !version;
+    $('update-page').classList.remove('again');
+    showUpdateRow('update-page', 'page-progress', 'All pages', before.pages ? `${before.pages} of ${before.pages} pages written` : '', 1);
+    showUpdateRow('update-overall', 'update-progress', `Done. The encoder runs version ${version}`, `${Math.round((performance.now() - startedAt) / 1000)} s`, 1);
+  };
+}
+
+async function updateFirmware() {
+  const files = [...$('update-files').files];
+  $('update-files').value = ''; // so that the same files can be chosen again
+  const file = files.find(({ name }) => /\.hex$/i.test(name));
+  const nonceFile = files.find(({ name }) => /_nonce\.bin$/i.test(name));
+  const isPair = files.length === 2 && file && nonceFile && file.name.replace(/\.hex$/i, '') === nonceFile.name.replace(/_nonce\.bin$/i, '');
+  if (!isPair) return void showProblem(new ReadingError('firmware_files', { detail: files.map(({ name }) => name).join(', ') }));
+  const text = await file.text();
+  const nonce = [...new Uint8Array(await nonceFile.arrayBuffer())].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  if (!await ask('Update the firmware?', updateText(file.name, file.size), 'Update')) return;
+  const stop = followUpdate();
+  liveRun++; // stops the live readings: the encoder sends no angle in its bootloader
+  setLive(false);
+  let version;
+  try {
+    const failure = await changeEncoder('Updating the firmware', '/api/firmware', { name: file.name, text, nonce }, 'not_updated');
+    if (!failure && $('problem').hidden) version = last.fixed.fields.ProgramVer.value; // read again after the update
+  } finally {
+    stop(version);
   }
 }
 
@@ -745,6 +874,7 @@ async function readAll() {
     if (encoder !== graphEncoder) {
       clearGraph();
       $('bank').value = 0;
+      $('update-state').hidden = true; // the result for the other encoder
     }
     graphEncoder = encoder;
     showFlashTool(last);
@@ -762,6 +892,7 @@ async function readAll() {
     if (error.channel && last && error.channel !== last.channel) {
       last = null;
       clearValues();
+      $('update-state').hidden = true;
     }
     showProblem(error);
     setLive(false);
@@ -829,6 +960,8 @@ for (const button of $('channels').children) {
     if (button.getAttribute('aria-pressed') === 'false') change('Selecting the channel', '/api/channel', { channel: Number(button.dataset.channel) });
   });
 }
+$('update').addEventListener('click', () => $('update-files').click());
+$('update-files').addEventListener('change', updateFirmware);
 $('bank').append(...Array.from({ length: BANKS }, (_, bank) => element('option', { value: bank }, `Bank ${bank}: ${BANK_NAMES[bank] ?? 'User'}`)));
 $('bank').addEventListener('change', selectBank);
 $('export').addEventListener('click', exportReading);

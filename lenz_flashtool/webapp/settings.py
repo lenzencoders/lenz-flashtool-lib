@@ -71,7 +71,7 @@ def save_settings(client: EncoderClient, channel: int, serial: Optional[str], ba
         if offset is not None:
             new = new & ~_OFFSET_BITS | offset
         client.write_registers(BiSSBank.REV_RES_REG_INDEX, new.to_bytes(4, 'little'))
-        if _wait_for(client, lambda registers: _config(registers) == new) is None:
+        if wait_for(client, lambda registers: _config(registers) == new) is None:
             raise NotSavedError('The encoder did not take the new settings')
         return new
     _save(client, channel, serial, back_up, change)
@@ -81,7 +81,7 @@ def save_zero(client: EncoderClient, channel: int, serial: Optional[str], back_u
     """Makes the present position of the shaft the zero position and saves it. For the arguments see ``save_settings``."""
     def change(config: int) -> int:
         client.run_command('zeroing')
-        registers = _wait_for(client, lambda registers: _state(registers, 'Zeroing') == Zeroing.DONE)
+        registers = wait_for(client, lambda registers: _state(registers, 'Zeroing') == Zeroing.DONE)
         if registers is None:
             raise NotSavedError('The encoder did not set the zero position')
         return _config(registers)
@@ -111,7 +111,7 @@ def _save(client: EncoderClient, channel: int, serial: Optional[str], back_up: C
             client.restart_encoders(channel)
         client.run_command('unlocksetup')
         client.run_command('unlockflash')
-        registers = _wait_for(client, _is_unlocked)
+        registers = wait_for(client, _is_unlocked)
         if registers is None:
             raise NotSavedError('The encoder did not unlock its settings')
         if _config(registers) != _config(shown):  # it was running with unsaved settings. Keep the saved ones too
@@ -119,10 +119,10 @@ def _save(client: EncoderClient, channel: int, serial: Optional[str], back_up: C
         config = change(_config(registers))
         client.run_command('saveflash')
         time.sleep(_FLASH_TIME)
-        _wait_for(client, lambda registers: _state(registers, 'Flashing') == Flashing.DONE)
+        wait_for(client, lambda registers: _state(registers, 'Flashing') == Flashing.DONE)
     finally:
         client.restart_encoders(channel)
-    registers = _wait_for(client, lambda registers: True)
+    registers = wait_for(client, lambda registers: True)
     if registers is None or _state(registers, 'SetupLock') != SetupLock.LOCKED:
         raise NotSavedError('The encoder did not restart, so it is not known if the change is saved')
     if _config(registers) != config:
@@ -136,7 +136,7 @@ def _read(client: EncoderClient) -> bytes:
     return registers
 
 
-def _wait_for(client: EncoderClient, condition: Callable[[bytes], bool]) -> Optional[bytes]:
+def wait_for(client: EncoderClient, condition: Callable[[bytes], bool]) -> Optional[bytes]:
     """
     Reads the fixed registers until they meet the condition, and returns them, or None if they never do.
 

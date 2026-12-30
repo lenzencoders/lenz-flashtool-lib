@@ -8,7 +8,7 @@ r'''
 
 HTTP server behind ``lenz-flashtool-cli server``.
 
-It serves one page, five JSON routes that read, and ten that change something in the FlashTool, the encoder or the
+It serves one page, six JSON routes that read, and eleven that change something in the FlashTool, the encoder or the
 backups, to this computer only.
 
 Author:
@@ -31,6 +31,7 @@ from .. import __version__
 from .backups import DEFAULT_FOLDER, BackupError, BackupFolder
 from .client import BANKS, MODES, DamagedReplyError, NoEncoderError, NoReplyError, ReadError
 from .console import events_in_terminal, print_error, print_start
+from .firmware import FirmwareFileError, FirmwareRefusedError, NotUpdatedError
 from .session import ConnectionFailedError, EncoderSession, connect_flashtool, connect_simulator
 from .settings import DIRECTIONS, OFFSETS, RESOLUTIONS, NotSavedError, OldFirmwareError, OtherEncoderError
 
@@ -55,8 +56,12 @@ _ERROR_CODES = {
     OldFirmwareError: 'old_firmware',
     NotSavedError: 'not_saved',
     BackupError: 'backup',
+    FirmwareFileError: 'firmware_file',
+    FirmwareRefusedError: 'firmware_refused',
+    NotUpdatedError: 'not_updated',
 }
 _MAX_REQUEST_SIZE = 1000
+_MAX_FIRMWARE_SIZE = 1_000_000  # 60 pages are about 280 kB
 
 
 class EncoderServer(ThreadingHTTPServer):
@@ -98,6 +103,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_reading(self.server.session.read_live)
         elif path == '/api/bank':
             self._send_bank(query)
+        elif path == '/api/firmware':
+            self._send_reading(lambda: self.server.session.firmware_progress)
         elif path == '/api/backups':
             self._send_reading(lambda: self.server.session.list_backups(query.get('serial', [None])[0]))
         else:
@@ -122,10 +129,12 @@ class _Handler(BaseHTTPRequestHandler):
             '/api/original-zero': self._encoder_action(session.save_original_zero),
             '/api/backup': self._encoder_action(session.back_up),
             '/api/restore': self._restoring,
+            '/api/firmware': self._firmware_update,
         }
         try:
             if self.path in actions_with_values:
-                action = actions_with_values[self.path](self._read_json())
+                action = actions_with_values[self.path](self._read_json(
+                    _MAX_FIRMWARE_SIZE if self.path == '/api/firmware' else _MAX_REQUEST_SIZE))
             else:
                 action = actions[self.path]
         except KeyError:
@@ -150,9 +159,9 @@ class _Handler(BaseHTTPRequestHandler):
         serial = query.get('serial', [None])[0]
         self._send_reading(lambda: self.server.session.read_bank(channel, serial, bank))
 
-    def _read_json(self) -> Dict[str, Any]:
+    def _read_json(self, max_size: int) -> Dict[str, Any]:
         size = int(self.headers.get('Content-Length', 0))
-        request = json.loads(self.rfile.read(size)) if 0 < size <= _MAX_REQUEST_SIZE else None
+        request = json.loads(self.rfile.read(size)) if 0 < size <= max_size else None
         if not isinstance(request, dict):
             raise ValueError('Expected a JSON object')
         return request
@@ -178,6 +187,14 @@ class _Handler(BaseHTTPRequestHandler):
         if not isinstance(name, str):
             raise ValueError('Invalid name')
         return lambda: self.server.session.restore(channel, serial, name)
+
+    def _firmware_update(self, request: Dict[str, Any]) -> Callable[[], None]:
+        channel, serial = self._encoder(request)
+        name, text, nonce = (request.get(key) for key in ('name', 'text', 'nonce'))
+        if not (isinstance(name, str) and isinstance(text, str) and isinstance(nonce, str)):
+            raise ValueError('Invalid firmware')
+        data = bytes.fromhex(nonce)
+        return lambda: self.server.session.update_firmware(channel, serial, name, text, data)
 
     def _encoder_action(self, action: Callable[[int, Optional[str]], None]) -> Callable[[Dict[str, Any]], Callable[[], None]]:
         def with_encoder(request: Dict[str, Any]) -> Callable[[], None]:

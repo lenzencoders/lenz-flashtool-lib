@@ -18,10 +18,11 @@ Author:
 # '''
 
 from .mock_flashtool import MockFlashTool
-from .simulated_port import SimulatedEncoder, SimulatedPort
+from .simulated_port import SimulatedEncoder, SimulatedPort, sample_firmware
 
 __all__ = [
     'MockFlashTool',
     'SimulatedEncoder',
     'SimulatedPort',
+    'sample_firmware',
 ]

@@ -17,7 +17,8 @@ Author:
 import math
 import struct
 import time
-from typing import Callable, Dict, Optional
+import zlib
+from typing import Callable, Dict, Optional, Tuple
 
 from ..biss.commands import biss_commands
 from ..biss.crc import biss_crc6_calc
@@ -39,6 +40,8 @@ _POWER_COMMANDS = {  # command: (channel, on)
 _MODE_SPI_SPI = 0
 _MODE_SPI_UART_IRS = 2
 _MODE_DEFAULT = 4
+_FIRST_PAGE = 5  # of the firmware in the flash memory
+_PAGE_SIZE = _BANK_SIZE * BiSSBank.BANKS_PER_PAGE
 _VERSIONS = bytes([0, 1, 0, 14, 0, 1, 0, 3])  # firmware 0.1.0.14, bootloader 0.1.0.3
 
 
@@ -82,12 +85,42 @@ def _sample_firmware_bank() -> bytearray:
     return bytearray(struct.pack('<4IH', 0x7C41E09B, 0x20261102, 0x15D8A3F6, 0x20260304, 23040).ljust(_BANK_SIZE, b'\0'))
 
 
+def sample_firmware(version: Tuple[int, int, int, int] = (0, 1, 15, 0), pages: int = 3) -> Tuple[str, bytes]:
+    """
+    Makes firmware that a ``SimulatedEncoder`` accepts. A real encoder refuses it, because it is not encrypted.
+
+    Args:
+        version: The type of the encoder and the three numbers of the version.
+        pages: The number of pages of 2 KB, at most 31.
+
+    Returns:
+        The text of the HEX file and the content of the nonce file.
+    """
+    content = bytes(i * 7 % 251 for i in range(pages * _PAGE_SIZE - 16))
+    checked = struct.pack('<H', 12 + len(content)) + bytes(version[::-1]) + bytes(2) + struct.pack('<I', 1794994860) + content
+    image = struct.pack('<I', zlib.crc32(checked)) + checked
+    lines = []
+
+    def add(address: int, record_type: int, data: bytes) -> None:
+        lines.append(':' + generate_byte_line(address, record_type, list(data)).hex().upper())
+    for page in range(pages):
+        data = image[page * _PAGE_SIZE:(page + 1) * _PAGE_SIZE]
+        number = _FIRST_PAGE + page
+        add(0, 0x04, bytes([number, BiSSBank.BANKS_PER_PAGE - 1]))
+        for block in range(BiSSBank.BANKS_PER_PAGE):
+            add(number * BiSSBank.BANKS_PER_PAGE + block, 0x00, data[block * _BANK_SIZE:(block + 1) * _BANK_SIZE])
+        add(0, 0x03, zlib.crc32(data).to_bytes(4, 'big'))
+    lines.append(':00000001FF')
+    return '\n'.join(lines) + '\n', bytes(range(12))
+
+
 class SimulatedEncoder:
     """
     One encoder with its registers and a shaft that turns with the clock.
 
     It obeys the commands ``unlocksetup``, ``unlockflash``, ``zeroing`` and ``saveflash``, and ignores the others.
     Settings can be written only when unlocked, and are lost in ``restart`` unless they were saved.
+    After ``reboot2bl`` it is in its bootloader, sends no new angles, and takes firmware from ``sample_firmware``.
 
     Args:
         serial_number: The 4 bytes of the serial number.
@@ -97,6 +130,7 @@ class SimulatedEncoder:
         fixed: The registers 0x40-0x7F.
         banks: The registers 0x00-0x3F of each bank.
         status: The bits nE and nW. Both are active low, so 0b11 means no error and no warning.
+        in_bootloader: True while the firmware does not run.
     """
 
     def __init__(self, serial_number: bytes = b'1F\x07\xA3', start: float = 214.6) -> None:
@@ -105,6 +139,8 @@ class SimulatedEncoder:
         self.fixed[serial_at:serial_at + len(serial_number)] = serial_number
         self.banks: Dict[int, bytearray] = {0: _sample_calibration_bank(), 1: _sample_firmware_bank()}
         self.status = 0b11
+        self.in_bootloader = False
+        self._pages: Dict[int, bytes] = {}  # new firmware. The one from the factory needs none
         self._start = start
         self._counter = 0
         self._flash = bytes(self.fixed)
@@ -140,10 +176,51 @@ class SimulatedEncoder:
         for a in (BiSSBank.BSEL_REG_INDEX, BiSSBank.CMD_REG_INDEX, BiSSBank.CMD_REG_INDEX + 1):
             self.fixed[a - _FIXED_START] = 0
         self._set_number(BiSSBank.ENC_DATA_REG_INDEX, 2, 0)
+        self._start_bootloader()
+        self._start_firmware()
+
+    def _start_bootloader(self) -> None:
+        self.in_bootloader = True
+        self._set_number(BiSSBank.CMD_STATE_FLAG_REG_INDEX, 1, 0)
+        for bit in (0, 1):
+            self._set_flag(bit, False)
+
+    def _start_firmware(self) -> None:
+        """Leaves the bootloader if the firmware is complete."""
+        if self._pages:
+            image = b''.join(self._pages.get(number, b'\xff' * _PAGE_SIZE) for number in range(_FIRST_PAGE, max(self._pages) + 1))
+            crc, length = struct.unpack_from('<IH', image)
+            if zlib.crc32(image[4:4 + length]) != crc:
+                self._set_flag(0, True)
+                self._set_number(BiSSBank.CMD_STATE_FLAG_REG_INDEX, 1, 4)
+                return
+            at = BiSSBank.PROGVER_REG_INDEX - _FIXED_START
+            self.fixed[at:at + 4] = image[6:10]
+        self._set_number(BiSSBank.CMD_STATE_FLAG_REG_INDEX, 1, 0)
+        self.in_bootloader = False
+
+    def _write_page(self) -> None:
+        """Writes the user banks to the page and with the CRC from the service bank."""
+        service = self.banks.get(int(BiSSBank.BISS_BANK_SERV), bytearray(_BANK_SIZE))
+        number, crc = service[BiSSBank.PAGENUM_REG_INDEX], service[BiSSBank.CRC32_REG_INDEX:BiSSBank.CRC32_REG_INDEX + 4]
+        first = int(BiSSBank.BISS_USERBANK_START)
+        data = b''.join(self.banks.get(bank, bytes(_BANK_SIZE)) for bank in range(first, first + BiSSBank.BANKS_PER_PAGE))
+        is_right = zlib.crc32(data) == int.from_bytes(crc, 'little')
+        if is_right:
+            self._pages[number] = data
+        self._set_flag(1, not is_right)
+        self._set_number(BiSSBank.CMD_STATE_FLAG_REG_INDEX, 1, 2 if is_right else 3)
 
     def _run_command(self, time_s: float) -> None:
         command = _COMMAND_NAMES.get(self._number(BiSSBank.CMD_REG_INDEX, 2))
-        if command == 'unlocksetup':
+        if command == 'reboot2bl':
+            self._start_bootloader()
+        elif self.in_bootloader:
+            if command == 'load2k':
+                self._write_page()
+            elif command == 'run':
+                self._start_firmware()
+        elif command == 'unlocksetup':
             self._set_state('SetupLock', SetupLock.UNLOCKED)
         elif self._state('SetupLock') == SetupLock.LOCKED:
             return
@@ -173,6 +250,10 @@ class SimulatedEncoder:
 
     def _set_number(self, address: int, size: int, value: int) -> None:
         self.fixed[address - _FIXED_START:address - _FIXED_START + size] = value.to_bytes(size, 'little')
+
+    def _set_flag(self, bit: int, is_set: bool) -> None:
+        others = self._number(BiSSBank.STATE_FLAG_REG_INDEX, 2) & ~(1 << bit)
+        self._set_number(BiSSBank.STATE_FLAG_REG_INDEX, 2, others | is_set << bit)
 
     def _state(self, name: str) -> int:
         _, bit, width = ENCODER_STATE_FIELDS[name]
@@ -308,7 +389,7 @@ class SimulatedPort:
 
     def _angle_packet(self) -> bytes:
         encoder = self._reachable_encoder()
-        if encoder is not None:
+        if encoder is not None and not encoder.in_bootloader:
             self._last_frames[self.channel] = encoder.next_angle(self._clock())
         frame = self._last_frames[self.channel]
         return frame + bytes([biss_crc6_calc(int.from_bytes(frame[:3], 'little') << 2 | frame[4])])
