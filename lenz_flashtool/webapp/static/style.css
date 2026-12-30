@@ -8,17 +8,29 @@ p, dl, dd, ol { margin: 0; padding: 0 }
 
 /* Position panel */
 aside { background: var(--blue); color: #fff; padding: 26px 30px 16px; display: flex; flex-direction: column }
-.who { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px }
-.who b { display: block; font: 700 40px/1 var(--number); overflow-wrap: anywhere }
-.who span { display: block; margin-top: 5px }
-.who div + div { text-align: right }
-.who div + div b { font-size: 23px }
+.who { display: flex; justify-content: space-between; align-items: baseline; gap: 12px }
+.who + .who { margin-top: 6px }
+.who b { font: 700 23px/1 var(--number); white-space: nowrap }
+#logo { height: 29px } /* as high as the capitals beside it */
+.who #device { flex: 1; font-size: 40px; white-space: normal; overflow-wrap: anywhere }
 #ring { display: block; width: calc(100% + 36px); max-width: clamp(300px, 40vh, 476px); margin: 16px -18px 12px; align-self: center; font-family: var(--number) }
 #ring.stopped .live { opacity: .35 }
 aside dt { font-size: 13px }
 aside dd { font: 700 21px/1.2 var(--number) }
 aside dl { border-top: 1px solid #ffffff66; padding-top: 12px; display: grid }
+/* Tips: on hover, on keyboard focus and on tap */
+.frame > div { position: relative }
+.tip { all: unset; cursor: help; text-decoration: underline dotted; text-underline-offset: 3px }
+.tip:focus-visible { outline: 2px solid #fff; outline-offset: 3px }
+[role="tooltip"] { --shift: 56px; display: none; position: absolute; z-index: 1; top: calc(100% + 12px); left: calc(-1 * var(--shift)); width: 244px; padding: 12px 14px; background: #fff; color: var(--ink); box-shadow: 0 6px 24px #0006; font-size: 13px; grid-template-columns: 16px 1fr; gap: 4px 0; pointer-events: none }
+[role="tooltip"]::before { content: ""; position: absolute; bottom: 100%; left: var(--shift); border: solid #0000; border-width: 0 8px 9px; border-bottom-color: #fff }
+#n-warning-tip { --shift: 130px } /* further to the left, so that it fits on a phone */
+[role="tooltip"] b:first-child { grid-column: 1 / -1 }
+.frame div:hover > dt > [role="tooltip"], .tip:focus + [role="tooltip"] { display: grid }
 .frame { grid-template-columns: 1.5fr 1fr 1fr 1.2fr }
+.frame dd { width: max-content }
+.frame .bad { background: var(--bad); padding: 0 9px }
+#frame.stopped dd { opacity: .35 }
 .power { grid-template-columns: 1fr 1fr; gap: 16px 26px; margin-top: 18px }
 .power dd { font-size: 34px; line-height: 1.05 }
 .power dd small { font-size: 18px; margin-left: 4px }
@@ -34,18 +46,30 @@ main { display: flex; flex-direction: column }
 header { display: flex; align-items: center; gap: 12px; padding: 15px 30px; border-bottom: 1px solid var(--rule) }
 header p { flex: 1 }
 header span { display: block; font-size: 13px; color: var(--mid) }
-button { font: 500 14px "Helvetica Neue", Arial, sans-serif; min-height: 36px; padding: 0 15px; border: 1px solid #aab1b8; border-radius: 3px; background: #fff; color: var(--ink); cursor: pointer }
+button { font: 500 14px "Helvetica Neue", Arial, sans-serif; min-height: 36px; padding: 0 15px; border: 1px solid #aab1b8; border-radius: 0; background: #fff; color: var(--ink); cursor: pointer }
 button.primary { background: var(--ink); border-color: var(--ink); color: #fff }
 button:disabled { opacity: .5; cursor: default }
-button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
+button:focus-visible, select:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
+#flashtool { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 30px; border-bottom: 1px solid var(--rule); background: #f1f3f4 }
+#flashtool label, #flashtool dt { color: var(--mid) }
+#flashtool dl { flex: 1 0 auto; display: flex; gap: 22px; margin-left: 8px; white-space: nowrap }
+#flashtool dt { font-size: 13px }
+#flashtool dd { font-weight: 700 }
+select { appearance: none; font: 700 14px "Helvetica Neue", Arial, sans-serif; min-height: 36px; padding: 0 34px 0 12px; border: 1px solid #aab1b8; border-radius: 0; color: var(--ink); cursor: pointer; background: linear-gradient(45deg, #0000 50%, var(--ink) 50%) right 17px center / 5px 5px no-repeat, linear-gradient(135deg, var(--ink) 50%, #0000 50%) right 12px center / 5px 5px no-repeat, #fff }
+select:disabled { opacity: .5; cursor: default }
 #channels { display: flex }
 #channels button + button { margin-left: -1px }
-#channels button:first-child { border-radius: 3px 0 0 3px }
-#channels button:last-child { border-radius: 0 3px 3px 0 }
 #channels [aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: #fff }
 #demo { padding: 9px 30px; background: var(--mark); font-weight: 500 }
 #problem { margin: 20px 30px 0; padding: 12px 16px; border: 2px solid var(--bad); font-size: 16px }
 #problem small { display: block; margin-top: 4px; font-size: 13px; color: var(--mid) }
+dialog { width: min(430px, calc(100vw - 36px)); padding: 0; border: 0; border-top: 6px solid var(--ink); background: #fff; color: var(--ink) }
+dialog::backdrop { background: #083f88b3 }
+dialog form { padding: 22px 26px 24px }
+dialog h2 { font-size: 21px; margin: 0 0 10px }
+dialog select { width: 100%; margin-bottom: 14px }
+dialog p { font-size: 15px; line-height: 1.45; white-space: pre-line }
+dialog div { display: flex; justify-content: flex-end; gap: 12px; margin-top: 24px }
 
 /* Parameters */
 #values { flex: 1; display: flex; flex-direction: column }
@@ -82,6 +106,13 @@ tr:first-child > * { border-top-color: var(--ink) }
 #harmonics tr:first-child > * { border-top: 0 }
 #harmonics .h0 { color: #0a4fa8 } #harmonics .h1 { color: #14171a } #harmonics .h2 { color: #a34a00 } #harmonics .h3 { color: #5d646c }
 #harmonics tr + tr th { font-size: 14px; font-weight: 700 }
+#settings > div { display: grid; grid-template-columns: 43% 1fr; gap: 8px 0; align-items: center; border-top: 1px solid var(--ink); padding-top: 10px; color: var(--mid) }
+#save { grid-column: 1 / -1; margin-bottom: 12px }
+#original-zero { grid-column: 2 }
+#backups div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; border-top: 1px solid var(--ink); padding-top: 10px }
+#backups button { padding: 0 8px }
+#settings p, #backups p { margin-top: 10px; font-size: 13px; color: var(--mid); overflow-wrap: anywhere }
+#backups p:empty { display: none }
 
 /* Register bytes */
 footer { background: #f1f3f4; border-top: 1px solid var(--rule); padding: 15px 30px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 44px }
@@ -104,13 +135,14 @@ footer p { grid-column: 1 / -1; font-size: 13px; color: var(--mid) }
   .columns, .columns > div:last-child { display: block }
   .columns > div, .columns > div:nth-child(n) { padding: 18px; border: 0 }
   .columns section + section { margin-top: 26px }
-  header, footer, #demo { padding-left: 18px; padding-right: 18px }
+  header, footer, #demo, #flashtool { padding-left: 18px; padding-right: 18px }
   #problem { margin: 18px 18px 0 }
 }
 @media (max-width: 520px) {
   header { flex-wrap: wrap }
   header p { flex-basis: 100% }
-  button { min-height: 44px }
+  button, select { min-height: 44px }
+  #flashtool dl { flex-basis: 100%; margin: 4px 0 }
   .hex { font-size: 11px; grid-template-columns: 34px repeat(16, 1fr) }
   .harmonics { grid-template-columns: 1fr }
   #polar { max-width: 160px }

@@ -4,20 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>LENZ encoder</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <aside>
-  <div class="who">
-    <div><b id="device">Encoder</b><span id="serial">Not read yet</span></div>
-    <div><b id="resolution"></b><span id="direction"></span></div>
-  </div>
+  <div class="who"><img id="logo" src="logo.svg" alt="LENZ"><b id="device">Encoder</b><b id="resolution"></b></div>
+  <div class="who"><span id="serial">Not read yet</span><span id="direction"></span></div>
   <svg id="ring" viewBox="-238 -238 476 476" role="img" aria-label="Shaft angle"></svg>
-  <dl class="frame">
+  <dl class="frame" id="frame">
     <div><dt>Raw count</dt><dd id="raw">–</dd></div>
-    <div><dt>nE</dt><dd id="n-error">–</dd></div>
-    <div><dt>nW</dt><dd id="n-warning">–</dd></div>
+    <div><dt><button class="tip" aria-describedby="n-error-tip">nE</button><span role="tooltip" id="n-error-tip"><b>Error bit</b><b>1</b> Normal.<b>0</b> Error: do not use the angle. The encoder has not found a reliable position.</span></dt><dd id="n-error">–</dd></div>
+    <div><dt><button class="tip" aria-describedby="n-warning-tip">nW</button><span role="tooltip" id="n-warning-tip"><b>Warning bit</b><b>1</b> Normal.<b>0</b> Warning: the position was not reliable at the start, or the gap between rotor and stator is too large. Check the alignment, then reboot the encoder.</span></dt><dd id="n-warning">–</dd></div>
     <div><dt>CRC</dt><dd id="crc">–</dd></div>
   </dl>
   <dl class="power">
@@ -38,9 +36,27 @@
       <button data-channel="1" aria-pressed="false">Channel 1</button>
       <button data-channel="2" aria-pressed="false">Channel 2</button>
     </div>
+    <button id="reboot">Reboot encoder</button>
     <button id="export" disabled>Export</button>
     <button id="read" class="primary">Read again</button>
   </header>
+  <div id="flashtool" role="group" aria-label="FlashTool">
+    <label for="mode">FlashTool mode</label>
+    <select id="mode" title="The FlashTool cannot report its mode. The page knows it only after it has set it, or if channel 1 works.">
+      <option value="" disabled>Not known</option>
+      <option value="default_spi">Default</option>
+      <option value="spi_spi">SPI–SPI</option>
+      <option value="ab_spi">AB–SPI</option>
+      <option value="ab_uart">AB–UART</option>
+      <option value="spi_uart_irs">SPI–UART IRS</option>
+    </select>
+    <dl>
+      <div><dt>FlashTool firmware</dt><dd id="flashtool-firmware">–</dd></div>
+      <div><dt>FlashTool bootloader</dt><dd id="flashtool-bootloader">–</dd></div>
+    </dl>
+    <button id="versions">Read versions</button>
+    <button id="reset">Reset FlashTool</button>
+  </div>
   <p id="demo" hidden>Simulated encoder. These values do not come from hardware.</p>
   <div id="problem" role="alert" hidden></div>
   <div id="values" hidden>
@@ -48,6 +64,22 @@
       <div>
         <section><h2>Identity</h2><table id="identity"></table></section>
         <section><h2>Output and signal</h2><table id="output"></table></section>
+        <section id="settings"><h2>Encoder settings</h2>
+          <div>
+            <label for="new-resolution">Resolution</label>
+            <select id="new-resolution">
+              <option value="17">17-bit</option><option value="18">18-bit</option><option value="19">19-bit</option><option value="20">20-bit</option>
+              <option value="21">21-bit</option><option value="22">22-bit</option><option value="23">23-bit</option><option value="24">24-bit</option>
+            </select>
+            <label for="new-direction">Direction</label>
+            <select id="new-direction"><option value="CW">CW counts up</option><option value="CCW">CCW counts up</option></select>
+            <button id="save" class="primary">Save resolution and direction</button>
+            <span>Zero position</span>
+            <button id="zero">Set zero here</button>
+            <button id="original-zero">Restore original zero</button>
+          </div>
+          <p id="settings-note" hidden>Changing these needs encoder firmware 1.14 or newer.</p>
+        </section>
       </div>
       <div>
         <section><h2>Encoder state <small id="state-code"></small></h2><table id="state"></table></section>
@@ -61,6 +93,10 @@
           <div class="harmonics"><svg id="polar" viewBox="-64 -64 128 128" aria-hidden="true"></svg><table id="harmonics" class="numbers"></table></div>
         </section>
         <p id="bank-note">The rest of bank 0 is not decoded for this encoder model. Its bytes are at the bottom of the page.</p>
+        <section id="backups"><h2>Backup</h2>
+          <div><button id="backup">Back up now</button><button id="restore">Restore a backup</button></div>
+          <p id="backup-note"></p>
+        </section>
       </div>
     </div>
     <footer>
@@ -70,6 +106,14 @@
     </footer>
   </div>
 </main>
+<dialog id="question" aria-labelledby="question-title">
+  <form method="dialog">
+    <h2 id="question-title"></h2>
+    <select id="question-choice" aria-label="Backup" hidden></select>
+    <p id="question-text"></p>
+    <div><button value="">Cancel</button><button value="yes" class="primary" id="question-yes"></button></div>
+  </form>
+</dialog>
 <script type="module" src="app.js"></script>
 </body>
 </html>

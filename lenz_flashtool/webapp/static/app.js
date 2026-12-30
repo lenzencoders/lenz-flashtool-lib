@@ -14,12 +14,29 @@ const LIVE_FAILURES_ALLOWED = 3; // one lost frame is not worth an alarm
 const PROBLEMS = {
   connection: 'The FlashTool cannot be reached. Check the USB cable, and close any other program that uses it. Then read again.',
   no_encoder: 'The FlashTool answers, but there is no encoder on this channel. Check the encoder cable, or select the other channel.',
-  no_reply: 'No answer from the encoder. Check the encoder cable and power, then read again.',
+  no_reply: 'The FlashTool does not answer. Unplug its USB cable, plug it in again, then read again.',
   damaged_reply: 'The answer was damaged, so it is not shown. Read again. If it keeps happening, check the cables.',
+  versions: 'The FlashTool did not give its versions. Everything else works. Try again.',
+  backup: 'Nothing was changed: the backup could not be written or read.',
+  no_backup: 'No backup was made. Try again.',
+  other_encoder: 'Nothing was changed: this is not the encoder that the page showed before. Check the values, then try again.',
+  old_firmware: 'Nothing was changed: these settings need encoder firmware 1.14 or newer.',
+  not_saved: 'The change is not confirmed. The page shows what the encoder reports now. Check it before you try again.',
+  old_server: 'Nothing was changed: the local server is older than this page. Stop it with Ctrl+C in the terminal, start it again, then reload the page.',
   server: 'The local server has stopped. Start it again in the terminal, then read again.',
 };
-const RESTART_QUESTION = 'Turn on channel 1?\n\nThis switches the power of both encoders off and on. '
-  + 'Do not do it while an encoder is in use or being calibrated.';
+const MODES = { // name, and what each channel is for
+  default_spi: ['Default', 'Channel 1: off. Channel 2: SPI.'],
+  spi_spi: ['SPI–SPI', 'Channel 1: SPI. Channel 2: SPI. The page can read both.'],
+  ab_spi: ['AB–SPI', 'Channel 1: AB signal, which the page does not read. Channel 2: SPI.'],
+  ab_uart: ['AB–UART', 'Channel 1: AB signal, which the page does not read. Channel 2: UART (RS-485).'],
+  spi_uart_irs: ['SPI–UART IRS', 'Channel 1: SPI. Channel 2: UART for IRS encoders. The page cannot read encoders in this mode.'],
+};
+const CHANNEL_1_HINT = 'No encoder answers on channel 1. The page can read channel 1 only in mode SPI–SPI.';
+const MODE_HINTS = { // shown when no encoder answers
+  ab_uart: 'No encoder answers. In mode AB–UART the page can read only channel 2, with a UART encoder.',
+  spi_uart_irs: 'The page cannot read encoders in mode SPI–UART IRS. Select another mode to read.',
+};
 const STATE_NAMES = {
   SetupLock: 'Setup lock', FlashLock: 'Flash lock', Zeroing: 'Zeroing', ClearDifLUT: 'Clear DifLUT',
   AmplitudeCalibration: 'Amplitude cal.', ArcCalibration: 'Arc calibration', Flashing: 'Flashing',
@@ -42,6 +59,9 @@ const HARMONIC_COLORS = ['#0a4fa8', '#14171a', '#a34a00', '#5d646c'];
 const $ = (id) => document.getElementById(id);
 const hex = (value, digits) => `0x${value.toString(16).toUpperCase().padStart(digits, '0')}`;
 const signed = (value) => (value > 0 ? '+' : value < 0 ? '−' : '') + Math.abs(value);
+const grouped = (value) => value.toLocaleString('en').replaceAll(',', ' ');
+const ORIGINAL_ZERO = 'Original';
+const zeroText = (offset) => (offset === 0 ? ORIGINAL_ZERO : degreesMinutesSeconds(offset * 360 / 2 ** 24));
 const orMissing = (value, missing = 'Not set') => value ?? missing;
 
 function element(tag, attributes = {}, ...children) {
@@ -65,10 +85,12 @@ function shape(tag, attributes, text) {
 // ---- server
 
 class ReadingError extends Error {
-  constructor(code, detail, channel) {
+  constructor(code, { detail = '', channel, mode, versions } = {}) {
     super(detail);
     this.code = code;
     this.channel = channel;
+    this.mode = mode;
+    this.versions = versions;
   }
 }
 
@@ -77,20 +99,41 @@ async function get(path, options) {
   try {
     response = await fetch(path, options);
   } catch {
-    throw new ReadingError('server', '');
+    throw new ReadingError('server');
   }
+  if (response.status === 404) throw new ReadingError('old_server'); // the page is read from disk, the server's code is not
   const type = response.headers.get('Content-Type') ?? '';
-  if (!type.startsWith('application/json')) throw new ReadingError('unknown', `HTTP ${response.status}`);
+  if (!type.startsWith('application/json')) throw new ReadingError('unknown', { detail: `HTTP ${response.status}` });
   const content = await response.json();
-  if (!response.ok) throw new ReadingError(content.error, content.detail, content.channel);
+  if (!response.ok) throw new ReadingError(content.error, content);
   return content;
 }
 
 function showProblem(error) {
   $('problem').hidden = !error;
   if (!error) return;
-  const text = PROBLEMS[error.code] ?? 'Reading failed. Read again.';
+  const hint = error.code === 'no_encoder' && (MODE_HINTS[error.mode] ?? (error.channel === 1 && error.mode !== 'spi_spi' && CHANNEL_1_HINT));
+  const text = hint || (PROBLEMS[error.code] ?? 'Reading failed. Read again.');
   $('problem').replaceChildren(text, ...(error.message ? [element('small', {}, error.message)] : []));
+}
+
+function degreesMinutesSeconds(degrees) {
+  const hundredths = Math.floor(degrees * 360000); // whole numbers, so that seconds never show as 60.00
+  const pad = (value, length) => String(value).padStart(length, '0');
+  return `${Math.floor(hundredths / 360000)}° ${pad(Math.floor(hundredths / 6000) % 60, 2)}′ ${pad((hundredths % 6000 / 100).toFixed(2), 5)}″`;
+}
+
+/** Asks before something is switched off. Resolves to true or false. */
+function ask(title, text, action) {
+  const dialog = $('question');
+  $('question-title').textContent = title;
+  $('question-text').textContent = text;
+  $('question-yes').textContent = action;
+  dialog.returnValue = '';
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'yes'), { once: true });
+  });
 }
 
 // ---- parameters
@@ -206,7 +249,8 @@ function showRegisters(reading) {
   parameterTable('output', [
     ['Resolution', config.resolution, 'OutCfg'],
     ['Direction', config.direction, 'OutCfg'],
-    ['Position offset', config.position_offset, 'OutCfg'],
+    ['Zero position', zeroText(config.position_offset), 'OutCfg'],
+    ['Raw offset', grouped(config.position_offset), 'OutCfg'],
     ['Signal amplitude', value('SignalAmp'), 'SignalAmp'],
     ['Calibration phase', value('CalPhase'), 'CalPhase'],
     ['Excitation phase', value('ExcPhase'), 'ExcPhase'],
@@ -251,7 +295,7 @@ function showRegisters(reading) {
   marked = null;
   if (again) mark(again, fields[again].address, fields[again].size);
 
-  $('port').textContent = reading.simulated ? 'Demo' : `LENZ FlashTool on ${reading.port}`;
+  $('port').textContent = reading.simulated ? 'Demo' : `FlashTool on ${reading.port.replace('/dev/', '')}`;
   $('demo').hidden = !reading.simulated;
 }
 
@@ -293,38 +337,51 @@ function clearValues() {
   $('serial').textContent = 'Not read yet';
   for (const id of ['resolution', 'direction']) $(id).textContent = '';
   for (const id of ['raw', 'n-error', 'n-warning', 'crc', 'supply', 'current', 'temperature', 'external']) $(id).textContent = '–';
+  for (const cell of document.querySelectorAll('.frame .bad')) cell.classList.remove('bad');
+  lastAngle = null;
   angleText.textContent = '–';
   minutesText.textContent = '';
   needle.setAttribute('visibility', 'hidden');
   clearGraph();
 }
 
-function showChannel(channel) {
+let shownMode = null;
+let lastAngle = null;
+
+function showFlashTool({ channel, mode, versions }) {
   for (const button of $('channels').children) {
     button.setAttribute('aria-pressed', Number(button.dataset.channel) === channel);
   }
+  shownMode = mode;
+  $('mode').value = mode ?? '';
+  $('flashtool-firmware').textContent = versions?.firmware ?? 'Not read';
+  $('flashtool-bootloader').textContent = versions?.bootloader ?? 'Not read';
   $('current-note').textContent = channel === 1 ? 'only measured on channel 2' : 'measured by the FlashTool';
 }
 
+function frameValue(id, text, bad) {
+  $(id).textContent = text;
+  $(id).classList.toggle('bad', bad);
+}
+
 function showLive({ angle, current_ma: current }) {
+  lastAngle = angle;
   const { degrees } = angle;
-  const hundredths = Math.floor(degrees * 360000); // whole numbers, so that seconds never show as 60.00
-  const pad = (value, length) => String(value).padStart(length, '0');
   needle.setAttribute('visibility', 'visible');
   needle.setAttribute('transform', `rotate(${degrees})`);
   angleText.textContent = `${(Math.floor(degrees * 10000) / 10000).toFixed(4)}°`;
-  minutesText.textContent = `${Math.floor(hundredths / 360000)}° ${pad(Math.floor(hundredths / 6000) % 60, 2)}′ ${pad((hundredths % 6000 / 100).toFixed(2), 5)}″`;
-  $('raw').textContent = angle.raw.toLocaleString('en').replaceAll(',', ' ');
-  $('n-error').textContent = orMissing(angle.n_error, '–'); // channel 1 has no error bits, CRC or current
-  $('n-warning').textContent = orMissing(angle.n_warning, '–');
-  $('crc').textContent = angle.crc === null ? '–' : `${hex(angle.crc, 2)} ${angle.crc_ok ? 'OK' : 'wrong'}`;
-  quantity('current', current?.toFixed(1) ?? null, 'mA', '–');
+  minutesText.textContent = degreesMinutesSeconds(degrees);
+  $('raw').textContent = grouped(angle.raw);
+  frameValue('n-error', angle.n_error, angle.n_error === 0); // active low: 0 means error or warning
+  frameValue('n-warning', angle.n_warning, angle.n_warning === 0);
+  frameValue('crc', `${hex(angle.crc, 2)} ${angle.crc_ok ? 'OK' : 'wrong'}`, !angle.crc_ok);
+  quantity('current', current?.toFixed(1) ?? null, 'mA', '–'); // none on channel 1
   addToGraph(degrees);
 }
 
 function setLive(on) {
   ringLabel.textContent = on ? 'Angle, live' : 'Angle, not updating';
-  for (const id of ['ring', 'graph']) $(id).classList.toggle('stopped', !on);
+  for (const id of ['ring', 'graph', 'frame']) $(id).classList.toggle('stopped', !on);
 }
 
 // ---- angle graph
@@ -397,7 +454,7 @@ async function liveLoop() {
       try {
         const reading = await get('/api/live');
         if (run !== liveRun) return;
-        if (reading.channel !== last.channel) return void readAll(); // switched in another tab
+        if (reading.channel !== last.channel || reading.mode !== last.mode) return void readAll(); // switched in another tab
         showLive(reading);
         setLive(true);
         failures = 0;
@@ -417,22 +474,160 @@ async function liveLoop() {
 let last = null;
 
 function setBusy(busy) {
-  for (const button of [$('read'), ...$('channels').children]) button.disabled = busy;
+  for (const button of [$('read'), $('reboot'), $('mode'), $('versions'), $('reset'), ...$('channels').children]) button.disabled = busy;
+  lockSettings(busy);
 }
 
-async function selectChannel(channel) {
-  const select = (restart) => get('/api/channel', { method: 'POST', body: JSON.stringify({ channel, restart_encoders: restart }) });
+/** The settings can be changed only while the page shows what is in the encoder now. */
+function lockSettings(busy) {
+  const locked = busy || last === null || $('values').classList.contains('old') || !$('settings-note').hidden;
+  for (const id of ['new-resolution', 'new-direction', 'zero', 'backup']) $(id).disabled = locked;
+  const { resolution, direction, offset } = shownSettings();
+  $('original-zero').disabled = locked || offset === 0;
+  $('restore').disabled = locked || backups.length === 0;
+  $('save').disabled = locked || ($('new-resolution').value === resolution && $('new-direction').value === direction);
+}
+
+function shownSettings() {
+  const config = last?.fixed.fields.OutCfg.value;
+  return { resolution: String(parseInt(config?.resolution, 10)), direction: config?.direction, offset: config?.position_offset };
+}
+
+function showSettings() {
+  const { resolution, direction } = shownSettings();
+  $('new-resolution').value = resolution;
+  $('new-direction').value = direction;
+  const [major, minor] = last.fixed.fields.ProgramVer.value.split('.').map(Number);
+  $('settings-note').hidden = major > 1 || (major === 1 && minor >= 14);
+}
+
+/** Asks the server to do something that interrupts the reading, then reads again. Resolves to the error, if any. */
+async function change(status, path, content = {}) {
   liveRun++;
   setBusy(true);
-  try {
-    await select(false).catch((error) => {
-      if (error.code !== 'restart_needed') throw error;
-      if (confirm(RESTART_QUESTION)) return select(true);
-    });
-  } catch {
-    // readAll meets the same problem and shows it
+  $('status').textContent = status;
+  const failure = await get(path, { method: 'POST', body: JSON.stringify(content) }).then(() => null, (error) => error);
+  await readAll(); // meets the same problem and shows it, if it is still there
+  return failure;
+}
+
+async function rebootEncoder() {
+  const text = 'This switches the power of the encoder on the selected channel off and on. Settings that are not saved in the encoder are lost.';
+  if (await ask('Reboot the encoder?', text, 'Reboot')) await change('Rebooting the encoder', '/api/restart');
+}
+
+const POWER_WARNING = 'Do not do it while an encoder is in use or being calibrated.';
+
+/** Changes a setting of the encoder that the page shows. The server refuses if another one is connected. */
+async function changeEncoder(status, path, content = {}, unknownProblem = 'not_saved') {
+  const { channel, fixed } = last;
+  const failure = await change(status, path, { channel, serial: fixed.fields.SerialNum.value, ...content });
+  if (failure && $('problem').hidden) {
+    const isKnown = ['other_encoder', 'old_firmware', 'old_server', 'backup'].includes(failure.code);
+    showProblem(isKnown ? failure : new ReadingError(unknownProblem, { detail: failure.message }));
   }
-  await readAll();
+}
+
+const saveText = () => `A backup is written first. This writes to the flash memory of encoder ${last.fixed.fields.SerialNum.value ?? 'without serial number'} on channel ${last.channel} and restarts it. ${POWER_WARNING}`;
+
+async function saveSettings() {
+  const { resolution: oldResolution, direction: oldDirection } = shownSettings();
+  const [resolution, direction] = [$('new-resolution').value, $('new-direction').value];
+  const changes = [];
+  if (resolution !== oldResolution) changes.push(`Resolution: ${oldResolution}-bit → ${resolution}-bit.`);
+  if (direction !== oldDirection) changes.push(`Direction: ${oldDirection} → ${direction}. The zero position stays where it is.`);
+  if (await ask('Save in the encoder?', `${changes.join('\n')}\n\n${saveText()}`, 'Save')) {
+    await changeEncoder('Saving in the encoder', '/api/settings', { resolution: Number(resolution), direction });
+  }
+}
+
+/** The old and new zero position, both as an angle and as the raw offset. */
+const zeroChange = (offset) => {
+  const old = shownSettings().offset;
+  return `Zero position: ${zeroText(old)} → ${zeroText(offset)}.\nRaw offset: ${grouped(old)} → ${grouped(offset)}.`;
+};
+
+async function setZero() {
+  const faults = [lastAngle?.n_error === 0 && 'an error (nE is 0)', lastAngle?.n_warning === 0 && 'a warning (nW is 0)'].filter(Boolean);
+  const warning = faults.length ? `The encoder reports ${faults.join(' and ')}, so its position may be wrong.\n\n` : '';
+  const { offset } = shownSettings();
+  const old = `Zero position now: ${zeroText(offset)}, raw offset ${grouped(offset)}.`;
+  const text = `${warning}The present position of the shaft becomes 0°. Hold the shaft still until the page reads again.\n${old}\n\n${saveText()}`;
+  if (await ask('Set zero here?', text, 'Set zero')) await changeEncoder('Setting the zero position', '/api/zero');
+}
+
+async function restoreOriginalZero() {
+  if (await ask('Restore the original zero?', `${zeroChange(0)}\n\n${saveText()}`, 'Restore')) {
+    await changeEncoder('Restoring the original zero', '/api/original-zero');
+  }
+}
+
+// ---- backups
+
+let backups = []; // of the shown encoder, the latest first
+
+const backupTime = (backup) => backup.read_at.slice(0, 19).replace('T', ' ');
+
+async function readBackups() {
+  const serial = last.fixed.fields.SerialNum.value;
+  backups = [];
+  $('backup-note').textContent = '';
+  if (serial === null) return void ($('backup-note').textContent = 'Backups of an encoder without a serial number cannot be restored here.');
+  try {
+    const content = await get(`/api/backups?${new URLSearchParams({ serial })}`);
+    backups = content.backups;
+    const latest = backups.length ? `Latest backup: ${backupTime(backups[0])}.` : 'No backup of this encoder yet.';
+    $('backup-note').textContent = `${latest} Folder: ${content.folder}`;
+  } catch {
+    $('backup-note').textContent = 'The backups cannot be listed.'; // the encoder can still be read
+  }
+}
+
+async function restoreBackup() {
+  const choice = $('question-choice');
+  const now = shownSettings();
+  const show = () => {
+    const { resolution, direction, offset } = backups[choice.value];
+    const changes = [];
+    if (String(resolution) !== now.resolution) changes.push(`Resolution: ${now.resolution}-bit → ${resolution}-bit.`);
+    if (direction !== now.direction) changes.push(`Direction: ${now.direction} → ${direction}.`);
+    if (offset !== now.offset) changes.push(zeroChange(offset));
+    $('question-yes').disabled = changes.length === 0;
+    $('question-text').textContent = changes.length
+      ? `${changes.join('\n')}\nThe calibration is not restored.\n\n${saveText()}`
+      : 'The encoder has the same resolution, direction and zero position now. There is nothing to restore.';
+  };
+  choice.replaceChildren(...backups.map((backup, i) => element('option', { value: i }, `${backupTime(backup)}, ${backup.resolution}-bit ${backup.direction}`)));
+  choice.addEventListener('change', show);
+  choice.hidden = false;
+  const answer = ask('Restore a backup?', '', 'Restore');
+  show();
+  const isYes = await answer;
+  const { name } = backups[choice.value];
+  choice.removeEventListener('change', show);
+  choice.hidden = true;
+  $('question-yes').disabled = false;
+  if (isYes) await changeEncoder('Restoring the backup', '/api/restore', { name });
+}
+
+async function selectMode() {
+  const mode = $('mode').value;
+  $('mode').value = shownMode ?? ''; // until it is done
+  const [name, channels] = MODES[mode];
+  const text = `${channels} This switches the power of both encoders off and on. ${POWER_WARNING}`;
+  if (await ask(`Select mode ${name}?`, text, 'Select')) await change('Selecting the mode', '/api/mode', { mode });
+}
+
+async function readVersions() {
+  const text = `The FlashTool gives its versions only while it restarts. The encoders can restart too. ${POWER_WARNING}`;
+  if (!await ask('Read the FlashTool versions?', text, 'Restart and read')) return;
+  const failure = await change('Reading the FlashTool versions', '/api/versions');
+  if (failure && $('problem').hidden) showProblem(new ReadingError('versions', { detail: failure.message }));
+}
+
+async function resetFlashTool() {
+  const text = `It goes back to mode Default and channel 2. The encoders can restart too. ${POWER_WARNING}`;
+  if (await ask('Reset the FlashTool?', text, 'Reset')) await change('Resetting the FlashTool', '/api/reset');
 }
 
 async function readAll() {
@@ -444,15 +639,17 @@ async function readAll() {
     const encoder = `${last.channel} ${last.fixed.fields.SerialNum.value}`;
     if (encoder !== graphEncoder) clearGraph();
     graphEncoder = encoder;
-    showChannel(last.channel);
+    showFlashTool(last);
     showRegisters(last);
+    showSettings();
+    await readBackups();
     showProblem(null);
     $('status').textContent = `All registers read at ${last.read_at.slice(11, 19)}, checksums OK`;
     $('values').hidden = false;
     liveLoop();
   } catch (error) {
     if (!(error instanceof ReadingError)) error.code = 'unknown';
-    if (error.channel) showChannel(error.channel);
+    if (error.channel) showFlashTool(error);
     if (error.channel && last && error.channel !== last.channel) {
       last = null;
       clearValues();
@@ -486,9 +683,19 @@ $('graph-plot').addEventListener('pointerleave', () => {
   drawGraph();
 });
 $('read').addEventListener('click', readAll);
+$('reboot').addEventListener('click', rebootEncoder);
+$('mode').addEventListener('change', selectMode);
+$('versions').addEventListener('click', readVersions);
+$('reset').addEventListener('click', resetFlashTool);
+$('save').addEventListener('click', saveSettings);
+$('zero').addEventListener('click', setZero);
+$('original-zero').addEventListener('click', restoreOriginalZero);
+$('backup').addEventListener('click', () => changeEncoder('Backing up', '/api/backup', {}, 'no_backup'));
+$('restore').addEventListener('click', restoreBackup);
+for (const id of ['new-resolution', 'new-direction']) $(id).addEventListener('change', () => lockSettings(false));
 for (const button of $('channels').children) {
   button.addEventListener('click', () => {
-    if (button.getAttribute('aria-pressed') === 'false') selectChannel(Number(button.dataset.channel));
+    if (button.getAttribute('aria-pressed') === 'false') change('Selecting the channel', '/api/channel', { channel: Number(button.dataset.channel) });
   });
 }
 $('export').addEventListener('click', exportReading);

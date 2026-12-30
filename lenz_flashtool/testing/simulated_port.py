@@ -19,18 +19,27 @@ import struct
 import time
 from typing import Callable, Dict, Optional
 
+from ..biss.commands import biss_commands
 from ..biss.crc import biss_crc6_calc
+from ..biss.encoder_state import ENCODER_STATE_FIELDS, FlashLock, Flashing, SetupLock, Zeroing
 from ..biss.registers import FIXED_REGISTERS, BiSSBank
-from ..flashtool.errors import BiSSFaultState
 from ..flashtool.hex_utils import calculate_checksum, generate_byte_line
-from ..flashtool.uart import UartCmd
+from ..flashtool.uart import UartBootloaderCmd, UartCmd
 
 _FIXED_START = int(BiSSBank.FIXED_ADDRESSES_START_INDEX)
 _BANK_SIZE = int(BiSSBank.FIXED_BANK_SIZE)
+_ANGLE_MASK = 2 ** 24 - 1
+_COMMAND_NAMES = {opcode: name for name, (opcode, _) in biss_commands.items()}
+_ALWAYS_WRITABLE = {0x40, 0x48, 0x49}  # bank selection and command
+_SETTINGS = [*range(0x50, 0x58), *range(0x5C, 0x60)]  # writable after unlocksetup, kept by saveflash
+_POWER_COMMANDS = {  # command: (channel, on)
+    UartCmd.CMD_CH1_POWER_OFF: (1, False), UartCmd.CMD_CH1_POWER_ON: (1, True),
+    UartCmd.CMD_POWER_OFF: (2, False), UartCmd.CMD_POWER_ON: (2, True),
+}
 _MODE_SPI_SPI = 0
+_MODE_SPI_UART_IRS = 2
 _MODE_DEFAULT = 4
-_FRAMES_PER_PACKET = 30
-_BISS_FAULT_COMMAND = 0xDE
+_VERSIONS = bytes([0, 1, 0, 14, 0, 1, 0, 3])  # firmware 0.1.0.14, bootloader 0.1.0.3
 
 
 def _sample_fixed_registers() -> bytearray:
@@ -72,6 +81,9 @@ class SimulatedEncoder:
     """
     One encoder with its registers and a shaft that turns with the clock.
 
+    It obeys the commands ``unlocksetup``, ``unlockflash``, ``zeroing`` and ``saveflash``, and ignores the others.
+    Settings can be written only when unlocked, and are lost in ``restart`` unless they were saved.
+
     Args:
         serial_number: The 4 bytes of the serial number.
         start: The angle at time zero, in degrees.
@@ -79,6 +91,7 @@ class SimulatedEncoder:
     Attributes:
         fixed: The registers 0x40-0x7F.
         banks: The registers 0x00-0x3F of each bank.
+        status: The bits nE and nW. Both are active low, so 0b11 means no error and no warning.
     """
 
     def __init__(self, serial_number: bytes = b'1F\x07\xA3', start: float = 214.6) -> None:
@@ -86,8 +99,10 @@ class SimulatedEncoder:
         serial_at = BiSSBank.DEV_SN_REG_INDEX - _FIXED_START
         self.fixed[serial_at:serial_at + len(serial_number)] = serial_number
         self.banks: Dict[int, bytearray] = {0: _sample_calibration_bank()}
+        self.status = 0b11
         self._start = start
         self._counter = 0
+        self._flash = bytes(self.fixed)
 
     def registers_at(self, address: int) -> bytearray:
         """Returns the 64 registers that hold an address: the fixed ones or those of the selected bank."""
@@ -96,19 +111,82 @@ class SimulatedEncoder:
         return self.banks.setdefault(self.fixed[BiSSBank.BSEL_REG_INDEX - _FIXED_START], bytearray(_BANK_SIZE))
 
     def next_angle(self, time_s: float) -> bytes:
-        """Returns the next position frame: the angle and the frame counter."""
+        """Returns the next position frame: the angle, the frame counter and the status bits."""
         self._counter = (self._counter + 1) % 256
-        raw = int((self._start + 6 * time_s) / 360 * 2 ** 24) % 2 ** 24
-        return raw.to_bytes(3, 'little') + bytes([self._counter])
+        return self._angle(time_s).to_bytes(3, 'little') + bytes([self._counter, self.status])
+
+    def write(self, address: int, data: bytes, time_s: float) -> None:
+        """Writes registers, except locked ones. Writing the second byte of a command runs it."""
+        for a, value in enumerate(data, address):
+            is_unlocked = a in _SETTINGS and self._state('SetupLock') == SetupLock.UNLOCKED
+            if a < _FIXED_START or a in _ALWAYS_WRITABLE or is_unlocked:
+                self.registers_at(a)[a % _BANK_SIZE] = value
+            if a == BiSSBank.CMD_REG_INDEX + 1:
+                self._run_command(time_s)
+
+    def save(self) -> None:
+        """Copies the settings to the flash memory."""
+        self._flash = bytes(self.fixed)
+
+    def restart(self) -> None:
+        """Starts again with the settings from the flash memory, locked."""
+        for a in _SETTINGS:
+            self.fixed[a - _FIXED_START] = self._flash[a - _FIXED_START]
+        for a in (BiSSBank.BSEL_REG_INDEX, BiSSBank.CMD_REG_INDEX, BiSSBank.CMD_REG_INDEX + 1):
+            self.fixed[a - _FIXED_START] = 0
+        self._set_number(BiSSBank.ENC_DATA_REG_INDEX, 2, 0)
+
+    def _run_command(self, time_s: float) -> None:
+        command = _COMMAND_NAMES.get(self._number(BiSSBank.CMD_REG_INDEX, 2))
+        if command == 'unlocksetup':
+            self._set_state('SetupLock', SetupLock.UNLOCKED)
+        elif self._state('SetupLock') == SetupLock.LOCKED:
+            return
+        elif command == 'unlockflash':
+            self._set_state('FlashLock', FlashLock.UNLOCKED)
+        elif command == 'zeroing':
+            config = self._number(BiSSBank.REV_RES_REG_INDEX, 4)
+            angle = self._angle(time_s)
+            offset = config + (-angle if config >> 24 & 1 else angle)
+            self._set_number(BiSSBank.REV_RES_REG_INDEX, 4, config & ~_ANGLE_MASK | offset & _ANGLE_MASK)
+            self._set_state('Zeroing', Zeroing.DONE)
+        elif command == 'saveflash' and self._state('FlashLock') == FlashLock.UNLOCKED:
+            self.save()
+            self._set_state('Flashing', Flashing.DONE)
+
+    def _angle(self, time_s: float) -> int:
+        """The angle as the encoder sends it: always 24 bits, of which a lower resolution leaves the last ones 0."""
+        config = self._number(BiSSBank.REV_RES_REG_INDEX, 4)
+        angle = int((self._start + 6 * time_s) / 360 * 2 ** 24) - config & _ANGLE_MASK
+        if config >> 24 & 1:  # CCW
+            angle ^= _ANGLE_MASK
+        unused_bits = 7 - (config >> 25 & 7)
+        return angle >> unused_bits << unused_bits
+
+    def _number(self, address: int, size: int) -> int:
+        return int.from_bytes(self.fixed[address - _FIXED_START:address - _FIXED_START + size], 'little')
+
+    def _set_number(self, address: int, size: int, value: int) -> None:
+        self.fixed[address - _FIXED_START:address - _FIXED_START + size] = value.to_bytes(size, 'little')
+
+    def _state(self, name: str) -> int:
+        _, bit, width = ENCODER_STATE_FIELDS[name]
+        return self._number(BiSSBank.ENC_DATA_REG_INDEX, 2) >> bit & (1 << width) - 1
+
+    def _set_state(self, name: str, value: int) -> None:
+        _, bit, width = ENCODER_STATE_FIELDS[name]
+        others = self._number(BiSSBank.ENC_DATA_REG_INDEX, 2) & ~((1 << width) - 1 << bit)
+        self._set_number(BiSSBank.ENC_DATA_REG_INDEX, 2, others | value << bit)
 
 
 class SimulatedPort:
     """
     Stands in for ``serial.Serial``. It answers register, angle and current requests.
 
-    Like the real device, it does not answer writes or requests with a wrong checksum, and it answers on
-    channel 1 only after that channel is turned on (mode ``spi_spi``). ``read`` returns at once with what is
-    available, instead of waiting for the timeout.
+    Like the real device, it does not answer writes or requests with a wrong checksum, and it reaches
+    channel 1 only in mode ``spi_spi`` and channel 2 in all modes except ``spi_uart_irs``. Without an encoder it does not answer
+    register requests, and repeats the last angle. In its bootloader it answers only the version request.
+    ``read`` returns at once with what is available, instead of waiting for the timeout.
 
     Args:
         clock: Returns the time in seconds. The simulated shafts turn with it.
@@ -130,12 +208,17 @@ class SimulatedPort:
             1: SimulatedEncoder(b'1F\x02\x5C', start=31.2),
             2: SimulatedEncoder(),
         }
-        self.channel = 2
         self.is_open = True
-        self._mode = _MODE_DEFAULT
-        self._waits_for_channel_1 = False
+        self._start_firmware()
         self._clock = clock
         self._input = bytearray()
+
+    def _start_firmware(self) -> None:
+        self.channel = 2
+        self._in_bootloader = False
+        self._is_on = {1: True, 2: True}
+        self._mode = _MODE_DEFAULT
+        self._last_frames = {1: bytes(5), 2: bytes(5)}
 
     def write(self, frame: bytes) -> int:
         """Receives one request frame and prepares its reply."""
@@ -163,50 +246,64 @@ class SimulatedPort:
         """Returns the reply to a request frame, or None. Override it to simulate faults."""
         if len(frame) < UartCmd.PKG_INFO_LENGTH or calculate_checksum(frame[:-1].hex()) != frame[-1]:
             return None
-        if self._waits_for_channel_1:
-            return None
         address, command, payload = frame[1] << 8 | frame[2], frame[3], frame[4:-1]
+        if self._in_bootloader:
+            if command == UartBootloaderCmd.UART_COMMAND_RUN_PROGRAM:
+                self._start_firmware()
+            if command != UartBootloaderCmd.UART_COMMAND_READ_PROGRAM_BOOTLOADER_VER:
+                return None
+            return generate_byte_line(address, command + UartCmd.CMD_VAL_ADD, list(_VERSIONS))
+        if command == UartCmd.CMD_REBOOT_TO_BL:
+            self._in_bootloader = True
+            return None
+        if command == UartCmd.CMD_NVRST:
+            self._start_firmware()
+            return None
         if command == UartCmd.CMD_SELECT_FLASHTOOL_MODE:
             self._mode = payload[0]
             return None
         if command == UartCmd.CMD_SELECT_SPI_CH:
             self.channel = payload[0] + 1
             return None
+        if command in _POWER_COMMANDS:
+            self._switch_power(*_POWER_COMMANDS[command])
+            return None
         if command in (UartCmd.HEX_WRITE_CMD, UartCmd.HEX_READ_CMD):
             return self._answer_register_request(address, command, payload)
-        if command == UartCmd.HEX_READ_INSTANT_ANGLE_PACKET_ENC_SPI and self.channel == 2:
+        if command == UartCmd.HEX_READ_INSTANT_ANGLE_PACKET_ENC_SPI:
             data = self._angle_packet()
-        elif command == UartCmd.HEX_READ_ANGLE_TWO_ENC_SPI and self._mode == _MODE_SPI_SPI:
-            if self.encoders[1] is None:  # the FlashTool waits for this encoder and ignores everything else
-                self._waits_for_channel_1 = True
-                return None
-            data = b''.join(self._frame(channel) for _ in range(_FRAMES_PER_PACKET) for channel in (1, 2))
+        elif command == UartCmd.UART_COMMAND_READ_DIAGNOSTIC_STATUS:
+            data = bytes(3)
         elif command == UartCmd.HEX_READ_ENC2_CURRENT:
             data = int(62400 + 300 * math.sin(self._clock())).to_bytes(4, 'little')
         else:
             return None
-        return generate_byte_line(address, command + UartCmd.CMD_VAL_ADD, list(data))
+        return generate_byte_line(address, (command + UartCmd.CMD_VAL_ADD) & 0xFF, list(data))
 
     def _answer_register_request(self, address: int, command: int, payload: bytes) -> Optional[bytes]:
-        if self.channel == 1 and self._mode != _MODE_SPI_SPI:
-            return None
-        encoder = self.encoders[self.channel]
+        encoder = self._reachable_encoder()
         if encoder is None:
-            return generate_byte_line(0, _BISS_FAULT_COMMAND + UartCmd.CMD_VAL_ADD, [int(BiSSFaultState.BISS_FAULT_IDL)])
-        addresses = range(address, address + len(payload))
-        if command == UartCmd.HEX_WRITE_CMD:
-            for a, value in zip(addresses, payload):
-                encoder.registers_at(a)[a % _BANK_SIZE] = value
             return None
+        if command == UartCmd.HEX_WRITE_CMD:
+            encoder.write(address, payload, self._clock())
+            return None
+        addresses = range(address, address + len(payload))
         return generate_byte_line(address, command + UartCmd.CMD_VAL_ADD,
                                   [encoder.registers_at(a)[a % _BANK_SIZE] for a in addresses])
 
-    def _frame(self, channel: int) -> bytes:
+    def _reachable_encoder(self) -> Optional[SimulatedEncoder]:
+        is_reachable = self._mode == _MODE_SPI_SPI if self.channel == 1 else self._mode != _MODE_SPI_UART_IRS
+        return self.encoders[self.channel] if is_reachable and self._is_on[self.channel] else None
+
+    def _switch_power(self, channel: int, on: bool) -> None:
         encoder = self.encoders[channel]
-        return bytes(4) if encoder is None else encoder.next_angle(self._clock())
+        if encoder is not None and on and not self._is_on[channel]:
+            encoder.restart()
+        self._is_on[channel] = on
 
     def _angle_packet(self) -> bytes:
-        frame = self._frame(2)
-        status = 0b11  # nE and nW are active low: no error, no warning
-        crc = biss_crc6_calc(int.from_bytes(frame[:3], 'little') << 2 | status)
-        return frame + bytes([status, crc])
+        encoder = self._reachable_encoder()
+        if encoder is not None:
+            self._last_frames[self.channel] = encoder.next_angle(self._clock())
+        frame = self._last_frames[self.channel]
+        return frame + bytes([biss_crc6_calc(int.from_bytes(frame[:3], 'little') << 2 | frame[4])])

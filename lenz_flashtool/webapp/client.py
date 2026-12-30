@@ -15,30 +15,37 @@ Author:
     LENZ ENCODERS, 2020-2026
 '''
 import time
-from typing import Any, List, NamedTuple, Optional
+from typing import Any, List, NamedTuple, Optional, Tuple
 
+from ..biss.commands import biss_commands
 from ..biss.crc import biss_crc6_calc
 from ..biss.registers import BiSSBank
 from ..flashtool.errors import BiSSFaultState
 from ..flashtool.hex_utils import calculate_checksum, generate_byte_line
-from ..flashtool.uart import UartCmd
+from ..flashtool.uart import UartBootloaderCmd, UartCmd
 
 BANK_SIZE = int(BiSSBank.FIXED_BANK_SIZE)
+MODES = {'spi_spi': 0, 'ab_uart': 1, 'spi_uart_irs': 2, 'ab_spi': 3, 'default_spi': 4}  # channel 1, then channel 2
+DEFAULT_MODE = 'default_spi'  # after power-on and after a reset. Channel 1 is off
 _HEADER_SIZE = 4
 _ANGLE_PACKET_SIZE = 6
 _CURRENT_SIZE = int(UartCmd.RX_DATA_LENGTH_CURRENT)
-_TWO_ENCODER_PACKET_SIZE = 240  # 30 frames of 4 bytes from channel 1 and 4 bytes from channel 2
 _SMALLEST_REPLY_SIZE = 1 + int(UartCmd.PKG_INFO_LENGTH)
-_BISS_FAULT_COMMAND = 0xDE  # sent by the FlashTool instead of the reply when the encoder does not answer
-_MODE_SPI_SPI = 0
+_STATUS_SIZE = 3
+_ANGLE_ATTEMPTS = 4  # two frames have the same counter by chance once in 256 times
+_BISS_FAULT_COMMAND = 0xDE  # older FlashTools send this when the encoder does not answer, newer ones send nothing
+_VERSION_SIZE = 4
 _SETTLE_TIME = 0.01  # the FlashTool ignores a channel selection while it is still writing a register
+_WRITE_TIME = 0.05  # the encoder takes a new setting or command within a few milliseconds
 _MODE_TIME = 0.05  # these two are the delays of the FlashTool class
-_POWER_TIME = 0.1
+_POWER_OFF_TIME = 0.1
+_START_TIME = 0.3  # an SIB080 answers 0.04 s after power-on
+_BOOTLOADER_TIME = 0.05  # the bootloader answers after 0.005 s
 
 
 class ReadError(Exception):
     """
-    Base class for everything that can go wrong while reading for the page.
+    Base class for everything that can go wrong while reading or changing something for the page.
 
     It is not a ``FlashToolError``, because that class replaces most messages with "No UART errors".
     """
@@ -57,14 +64,14 @@ class NoEncoderError(ReadError):
 
 
 class AngleReading(NamedTuple):
-    """One position frame of the encoder. On channel 1 the FlashTool passes on only the first two values."""
+    """One position frame of the encoder. ``n_error`` and ``n_warning`` are active low: 1 is normal."""
 
     raw: int
     counter: int
-    n_error: Optional[int] = None
-    n_warning: Optional[int] = None
-    crc: Optional[int] = None
-    crc_ok: Optional[bool] = None
+    n_error: int
+    n_warning: int
+    crc: int
+    crc_ok: bool
 
     @property
     def degrees(self) -> float:
@@ -103,35 +110,74 @@ class EncoderClient:
         finally:
             self._select_bank(selected)
 
-    def turn_on_channel_1(self) -> None:
-        """Turns on communication with channel 1. This switches the power of both encoders off and on."""
-        self._send(0, UartCmd.CMD_SELECT_FLASHTOOL_MODE, [_MODE_SPI_SPI])
+    def write_registers(self, address: int, data: bytes) -> None:
+        """Writes registers. There is no reply; the encoder ignores the write if they are locked."""
+        self._send(address, UartCmd.HEX_WRITE_CMD, list(data))
+        time.sleep(_WRITE_TIME)
+
+    def run_command(self, name: str) -> None:
+        """Sends one of ``biss_commands`` to the encoder. There is no reply."""
+        opcode, _ = biss_commands[name]
+        self.write_registers(BiSSBank.CMD_REG_INDEX, opcode.to_bytes(2, 'little'))
+
+    def select_mode(self, mode: str) -> None:
+        """Selects one of ``MODES``. This switches the power of both encoders off and on."""
+        self._send(0, UartCmd.CMD_SELECT_FLASHTOOL_MODE, [MODES[mode]])
         time.sleep(_MODE_TIME)
-        for commands in ((UartCmd.CMD_POWER_OFF, UartCmd.CMD_CH1_POWER_OFF),
-                         (UartCmd.CMD_POWER_ON, UartCmd.CMD_CH1_POWER_ON)):
-            for command in commands:
-                self._send(0, command, [0])
-            time.sleep(_POWER_TIME)
+        self.restart_encoders(1, 2)
+
+    def reset_flashtool(self) -> None:
+        """Resets the FlashTool. It starts in the default mode, with channel 2 selected."""
+        self._send(0, UartCmd.CMD_NVRST, [0])
+        time.sleep(_START_TIME)
+
+    def read_versions(self) -> Tuple[str, str]:
+        """
+        Reads the firmware and bootloader versions of the FlashTool.
+
+        Only the bootloader reports them, so this has the same effect as ``reset_flashtool``.
+        """
+        self._send(0, UartCmd.CMD_REBOOT_TO_BL, [0])
+        time.sleep(_BOOTLOADER_TIME)
+        try:
+            data = self._request(0, UartBootloaderCmd.UART_COMMAND_READ_PROGRAM_BOOTLOADER_VER, 2 * _VERSION_SIZE)
+        finally:
+            self._send(0, UartBootloaderCmd.UART_COMMAND_RUN_PROGRAM, [0])
+            time.sleep(_START_TIME)
+        return self._version_text(data[:_VERSION_SIZE]), self._version_text(data[_VERSION_SIZE:])
+
+    def restart_encoders(self, *channels: int) -> None:
+        """Switches the power of the encoders on these channels off and on, and waits until they have started."""
+        power_off = {1: UartCmd.CMD_CH1_POWER_OFF, 2: UartCmd.CMD_POWER_OFF}
+        power_on = {1: UartCmd.CMD_CH1_POWER_ON, 2: UartCmd.CMD_POWER_ON}
+        for commands, delay in ((power_off, _POWER_OFF_TIME), (power_on, _START_TIME)):
+            for channel in channels:
+                self._send(0, commands[channel], [0])
+            time.sleep(delay)
 
     def select_channel(self, channel: int) -> None:
-        """Selects the channel, 1 or 2, whose encoder the register commands use."""
+        """Selects the channel, 1 or 2, whose encoder the register and angle commands use."""
         time.sleep(_SETTLE_TIME)
         self._send(0, UartCmd.CMD_SELECT_SPI_CH, [channel - 1])
 
-    def read_channel_1_angle(self) -> AngleReading:
-        """
-        Reads the current position of the encoder on channel 1, which must be the selected channel.
-
-        The single angle command answers only for channel 2, so this takes the newest frame of one packet from
-        both encoders. Without an encoder on channel 1 the FlashTool would wait for that packet and stop
-        answering, so one register is read first to check that the encoder is there.
-        """
-        self._request(BiSSBank.BSEL_REG_INDEX, UartCmd.HEX_READ_CMD, 1)
-        data = self._request(0, UartCmd.HEX_READ_ANGLE_TWO_ENC_SPI, _TWO_ENCODER_PACKET_SIZE, payload=[0])
-        return AngleReading(raw=int.from_bytes(data[-8:-5], 'little'), counter=data[-5])
-
     def read_angle(self) -> AngleReading:
-        """Reads the current position of the encoder on channel 2 with its error bits and BiSS CRC."""
+        """
+        Reads the current position with its error bits and BiSS CRC.
+
+        Without an encoder the FlashTool repeats the last frame it received, and its CRC is right. So this
+        reads until the frame counter moves.
+
+        Raises:
+            NoEncoderError: If the counter stands still.
+        """
+        first = self._read_stored_angle()
+        for _ in range(_ANGLE_ATTEMPTS):
+            angle = self._read_stored_angle()
+            if angle.counter != first.counter:
+                return angle
+        raise NoEncoderError('The encoder sends no new angle')
+
+    def _read_stored_angle(self) -> AngleReading:
         data = self._request(0, UartCmd.HEX_READ_INSTANT_ANGLE_PACKET_ENC_SPI, _ANGLE_PACKET_SIZE)
         raw = int.from_bytes(data[:3], 'little')
         status = data[4] & 0x03
@@ -156,18 +202,32 @@ class EncoderClient:
         self._port.write(generate_byte_line(address, command, data))
         self._port.flush()
 
-    def _request(self, address: int, command: int, size: int, payload: Optional[List[int]] = None) -> bytes:
-        # The data bytes of most requests are ignored; their count sets the size of the reply
-        self._send(address, command, list(range(size)) if payload is None else payload)
+    def _request(self, address: int, command: int, size: int) -> bytes:
+        # The data bytes of a request are ignored; their count sets the size of the reply
+        self._send(address, command, list(range(size)))
         # A fault report is shorter than most replies. Looking for it first avoids waiting for the timeout
         reply = self._port.read(_SMALLEST_REPLY_SIZE)
         if len(reply) == _SMALLEST_REPLY_SIZE:
             self._raise_reported_fault(reply)
             reply += self._port.read(size + UartCmd.PKG_INFO_LENGTH - _SMALLEST_REPLY_SIZE)
+        if not reply and command == UartCmd.HEX_READ_CMD and self._flashtool_answers():
+            raise NoEncoderError('The encoder does not answer')
         problem = self._find_problem(reply, address, command, size)
         if problem:
             raise DamagedReplyError(problem) if reply else NoReplyError(problem)
         return bytes(reply[_HEADER_SIZE:-1])
+
+    def _flashtool_answers(self) -> bool:
+        try:
+            self._request(0, UartCmd.UART_COMMAND_READ_DIAGNOSTIC_STATUS, _STATUS_SIZE)
+        except ReadError:
+            return False
+        return True
+
+    @staticmethod
+    def _version_text(version: bytes) -> str:
+        # Written like the CLI does: a build number of 0 is left out
+        return '.'.join(str(part) for part in (version if version[-1] else version[:-1]))
 
     @staticmethod
     def _raise_reported_fault(reply: bytes) -> None:
@@ -188,7 +248,7 @@ class EncoderClient:
             return f'Reply stopped after {len(reply)} of {expected_size} bytes'
         if calculate_checksum(reply[:-1].hex()) != reply[-1]:
             return 'Wrong checksum'
-        header = bytes([size, address >> 8, address & 0xFF, command + UartCmd.CMD_VAL_ADD])
+        header = bytes([size, address >> 8, address & 0xFF, (command + UartCmd.CMD_VAL_ADD) & 0xFF])
         if reply[:_HEADER_SIZE] != header:
             return f'Reply starts with {reply[:_HEADER_SIZE].hex(" ")}, expected {header.hex(" ")}'
         return None

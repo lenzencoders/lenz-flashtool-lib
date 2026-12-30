@@ -59,6 +59,11 @@ def _production_date(raw: bytes) -> Optional[str]:
     return (datetime.datetime(1970, 1, 1) + datetime.timedelta(seconds=seconds)).isoformat() + 'Z'
 
 
+def knows_settings_layout(version: str) -> bool:
+    """Returns False for encoder firmware before 1.14, which has the bytes of OutCfg in the opposite order."""
+    return tuple(int(part) for part in version.split('.')[:2]) >= (1, 14)
+
+
 def _output_config(raw: bytes) -> Dict[str, Any]:
     word = _uint(raw)
     return {

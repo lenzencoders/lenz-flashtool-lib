@@ -8,7 +8,8 @@ r'''
 
 HTTP server behind ``lenz-flashtool-cli server``.
 
-It serves one page, two JSON routes that read and one that selects the channel, to this computer only.
+It serves one page, three JSON routes that read, and ten that change something in the FlashTool, the encoder or the
+backups, to this computer only.
 
 Author:
     LENZ ENCODERS, 2020-2026
@@ -18,15 +19,19 @@ import json
 import logging
 import os
 import socketserver
-import sys
+import tempfile
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from urllib.parse import parse_qs, urlsplit
 
-from .client import DamagedReplyError, NoEncoderError, NoReplyError, ReadError
-from .session import ConnectionFailedError, EncoderSession, RestartNeededError, connect_flashtool, connect_simulator
+from .backups import DEFAULT_FOLDER, BackupError, BackupFolder
+from .client import MODES, DamagedReplyError, NoEncoderError, NoReplyError, ReadError
+from .console import events_in_terminal, print_error, print_start
+from .session import ConnectionFailedError, EncoderSession, connect_flashtool, connect_simulator
+from .settings import DIRECTIONS, RESOLUTIONS, NotSavedError, OldFirmwareError, OtherEncoderError
 
 logger = logging.getLogger(__name__)
 
@@ -37,13 +42,18 @@ _STATIC_FILES = {
     '/': ('index.html', 'text/html; charset=utf-8'),
     '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
     '/style.css': ('style.css', 'text/css; charset=utf-8'),
+    '/logo.svg': ('logo.svg', 'image/svg+xml'),
+    '/icon.svg': ('icon.svg', 'image/svg+xml'),
 }
 _ERROR_CODES = {
     ConnectionFailedError: 'connection',
     NoEncoderError: 'no_encoder',
     NoReplyError: 'no_reply',
     DamagedReplyError: 'damaged_reply',
-    RestartNeededError: 'restart_needed',
+    OtherEncoderError: 'other_encoder',
+    OldFirmwareError: 'old_firmware',
+    NotSavedError: 'not_saved',
+    BackupError: 'backup',
 }
 _MAX_REQUEST_SIZE = 1000
 
@@ -75,7 +85,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._is_own_host():
             self.send_error(HTTPStatus.FORBIDDEN)
             return
-        path = self.path.split('?')[0]
+        path, query = urlsplit(self.path).path, parse_qs(urlsplit(self.path).query)
         if path in _STATIC_FILES:
             name, content_type = _STATIC_FILES[path]
             self._send(HTTPStatus.OK, (_STATIC_DIR / name).read_bytes(), content_type)
@@ -83,31 +93,95 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_reading(self.server.session.read_registers)
         elif path == '/api/live':
             self._send_reading(self.server.session.read_live)
+        elif path == '/api/backups':
+            self._send_reading(lambda: self.server.session.list_backups(query.get('serial', [None])[0]))
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:  # noqa: N802
-        # Browsers name the sending page in Origin, so other websites cannot switch the channel
+        # Browsers name the sending page in Origin, so other websites cannot do any of this
         if not self._is_own_host() or self.headers.get('Origin') != f'http://{self.headers["Host"]}':
             self.send_error(HTTPStatus.FORBIDDEN)
             return
-        if self.path != '/api/channel':
+        session = self.server.session
+        actions: Dict[str, Callable[[], None]] = {
+            '/api/restart': session.restart_encoder,
+            '/api/reset': session.reset_flashtool,
+            '/api/versions': session.read_versions,
+        }
+        actions_with_values: Dict[str, Callable[[Dict[str, Any]], Callable[[], None]]] = {
+            '/api/channel': self._channel_selection,
+            '/api/mode': self._mode_selection,
+            '/api/settings': self._output_change,
+            '/api/zero': self._encoder_action(session.save_zero),
+            '/api/original-zero': self._encoder_action(session.save_original_zero),
+            '/api/backup': self._encoder_action(session.back_up),
+            '/api/restore': self._restoring,
+        }
+        try:
+            if self.path in actions_with_values:
+                action = actions_with_values[self.path](self._read_json())
+            else:
+                action = actions[self.path]
+        except KeyError:
             self.send_error(HTTPStatus.NOT_FOUND)
             return
-        try:
-            size = int(self.headers.get('Content-Length', 0))
-            request = json.loads(self.rfile.read(size)) if 0 < size <= _MAX_REQUEST_SIZE else None
-            channel, restart = request['channel'], request.get('restart_encoders', False)
-            if type(channel) is not int or channel not in (1, 2) or not isinstance(restart, bool):
-                raise ValueError('Invalid channel request')
-        except (ValueError, TypeError, KeyError, AttributeError):
+        except ValueError:
             self.send_error(HTTPStatus.BAD_REQUEST)
             return
 
-        def select() -> Dict[str, int]:
-            self.server.session.select_channel(channel, restart)
-            return {'channel': channel}
-        self._send_reading(select)
+        def act() -> Dict[str, Any]:
+            action()
+            return session.flashtool
+        self._send_reading(act)
+
+    def _read_json(self) -> Dict[str, Any]:
+        size = int(self.headers.get('Content-Length', 0))
+        request = json.loads(self.rfile.read(size)) if 0 < size <= _MAX_REQUEST_SIZE else None
+        if not isinstance(request, dict):
+            raise ValueError('Expected a JSON object')
+        return request
+
+    def _channel_selection(self, request: Dict[str, Any]) -> Callable[[], None]:
+        channel = self._choice(request, 'channel', (1, 2))
+        return lambda: self.server.session.select_channel(channel)
+
+    def _mode_selection(self, request: Dict[str, Any]) -> Callable[[], None]:
+        mode = self._choice(request, 'mode', tuple(MODES))
+        return lambda: self.server.session.select_mode(mode)
+
+    def _output_change(self, request: Dict[str, Any]) -> Callable[[], None]:
+        channel, serial = self._encoder(request)
+        resolution = self._choice(request, 'resolution', RESOLUTIONS)
+        direction = self._choice(request, 'direction', DIRECTIONS)
+        return lambda: self.server.session.save_output(channel, serial, resolution, direction)
+
+    def _restoring(self, request: Dict[str, Any]) -> Callable[[], None]:
+        channel, serial = self._encoder(request)
+        name = request.get('name')
+        if not isinstance(name, str):
+            raise ValueError('Invalid name')
+        return lambda: self.server.session.restore(channel, serial, name)
+
+    def _encoder_action(self, action: Callable[[int, Optional[str]], None]) -> Callable[[Dict[str, Any]], Callable[[], None]]:
+        def with_encoder(request: Dict[str, Any]) -> Callable[[], None]:
+            channel, serial = self._encoder(request)
+            return lambda: action(channel, serial)
+        return with_encoder
+
+    def _encoder(self, request: Dict[str, Any]) -> Tuple[int, Optional[str]]:
+        """The encoder that the page shows. An encoder without a serial number has None."""
+        serial = request['serial'] if 'serial' in request else 0
+        if serial is not None and not isinstance(serial, str):
+            raise ValueError('Invalid serial number')
+        return self._choice(request, 'channel', (1, 2)), serial
+
+    @staticmethod
+    def _choice(request: Dict[str, Any], name: str, choices: Sequence[Any]) -> Any:
+        value = request.get(name)
+        if type(value) is not type(choices[0]) or value not in choices:  # True and 1.0 are equal to 1
+            raise ValueError(f'Invalid {name}')
+        return value
 
     def _is_own_host(self) -> bool:
         # A foreign host name means that another website points its own domain at this server
@@ -117,8 +191,8 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             status, content = HTTPStatus.OK, read()
         except ReadError as e:
-            status = HTTPStatus.CONFLICT if isinstance(e, RestartNeededError) else HTTPStatus.SERVICE_UNAVAILABLE
-            content = {'error': _ERROR_CODES[type(e)], 'detail': str(e), 'channel': self.server.session.channel}
+            status = HTTPStatus.SERVICE_UNAVAILABLE
+            content = {'error': _ERROR_CODES[type(e)], 'detail': str(e), **self.server.session.flashtool}
         self._send(status, json.dumps(content).encode(), 'application/json')
 
     def _send(self, status: HTTPStatus, body: bytes, content_type: str) -> None:
@@ -146,16 +220,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument('--no-browser', action='store_true', help='do not open the browser')
     args = parser.parse_args(argv)
 
-    session = EncoderSession(connect_simulator if args.demo else connect_flashtool, simulated=args.demo)
+    if not args.demo:
+        return _serve(EncoderSession(connect_flashtool, BackupFolder(DEFAULT_FOLDER)), DEFAULT_FOLDER, args)
+    with tempfile.TemporaryDirectory(prefix='lenz-demo-backups-') as folder:
+        return _serve(EncoderSession(connect_simulator, BackupFolder(Path(folder)), simulated=True), Path(folder), args)
+
+
+def _serve(session: EncoderSession, backups: Path, args: argparse.Namespace) -> int:
     try:
         server = EncoderServer(session, args.port)
     except (OSError, OverflowError) as e:
-        print(f'Cannot use port {args.port}: {e}\nTry another one, for example --port {args.port + 1}', file=sys.stderr)
+        print_error(f'Cannot use port {args.port}: {e}\nIs the page already running? If not, try --port {args.port + 1}')
         return 1
 
-    with server:
-        print(f'Encoder page: {server.url}' + (' (simulated encoder)' if args.demo else ''))
-        print('Press Ctrl+C to stop.', flush=True)
+    with server, events_in_terminal():
+        print_start(server.url, backups, simulated=args.demo)
         if not args.no_browser:
             webbrowser.open(server.url)
         try:
@@ -164,4 +243,5 @@ def main(argv: Optional[List[str]] = None) -> int:
             print()
         finally:
             session.close()
+            logger.info('Stopped')
     return 0
