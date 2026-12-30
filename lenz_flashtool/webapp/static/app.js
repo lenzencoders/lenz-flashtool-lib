@@ -795,4 +795,5 @@ for (const button of $('channels').children) {
   });
 }
 $('export').addEventListener('click', exportReading);
+get('/api/version').then(({ library }) => { $('library').textContent = library; }, () => {}); // it stays a dash with an older server
 readAll();

@@ -22,6 +22,7 @@ from types import SimpleNamespace
 import pytest
 import serial
 
+from lenz_flashtool import __version__
 from lenz_flashtool.biss import FIXED_REGISTERS, BiSSBank, cli
 from lenz_flashtool.biss.commands import biss_commands
 from lenz_flashtool.flashtool import FlashTool
@@ -1006,6 +1007,13 @@ class TestServer:
                            ('/logo.svg', b'<svg'), ('/icon.svg', b'<svg')):
             status, body = self.get(url + path)
             assert status == 200 and text in body
+
+    def test_library_version_needs_no_flashtool(self, serve):
+        port = SimulatedPort()
+        commands = commands_sent_to(port)
+        status, body = self.get(serve(port) + '/api/version')
+        assert status == 200 and json.loads(body) == {'library': __version__}
+        assert commands == []
 
     def test_readings(self, serve):
         url = serve(SimulatedPort())

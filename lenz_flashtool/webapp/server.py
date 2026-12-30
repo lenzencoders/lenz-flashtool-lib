@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import parse_qs, urlsplit
 
+from .. import __version__
 from .backups import DEFAULT_FOLDER, BackupError, BackupFolder
 from .client import MODES, DamagedReplyError, NoEncoderError, NoReplyError, ReadError
 from .console import events_in_terminal, print_error, print_start
@@ -89,6 +90,8 @@ class _Handler(BaseHTTPRequestHandler):
         if path in _STATIC_FILES:
             name, content_type = _STATIC_FILES[path]
             self._send(HTTPStatus.OK, (_STATIC_DIR / name).read_bytes(), content_type)
+        elif path == '/api/version':
+            self._send(HTTPStatus.OK, json.dumps({'library': __version__}).encode(), 'application/json')
         elif path == '/api/registers':
             self._send_reading(self.server.session.read_registers)
         elif path == '/api/live':
