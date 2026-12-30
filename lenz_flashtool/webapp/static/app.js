@@ -11,6 +11,7 @@ const LIVE_INTERVAL = 150; // ms between live readings
 const GRAPH_READINGS = 120; // about 20 seconds
 const LIVE_FAILURES_ALLOWED = 3; // one lost frame is not worth an alarm
 const BANKS = 37; // 0 to 36
+const BANK_NAMES = ['Calibration', 'Firmware', 'Service', 'Data sheet', 'Data sheet']; // the others are user banks
 
 const PROBLEMS = {
   connection: 'The FlashTool cannot be reached. Check the USB cable, and close any other program that uses it. Then read again.',
@@ -828,7 +829,7 @@ for (const button of $('channels').children) {
     if (button.getAttribute('aria-pressed') === 'false') change('Selecting the channel', '/api/channel', { channel: Number(button.dataset.channel) });
   });
 }
-$('bank').append(...Array.from({ length: BANKS }, (_, bank) => element('option', { value: bank }, `Bank ${bank}`)));
+$('bank').append(...Array.from({ length: BANKS }, (_, bank) => element('option', { value: bank }, `Bank ${bank}: ${BANK_NAMES[bank] ?? 'User'}`)));
 $('bank').addEventListener('change', selectBank);
 $('export').addEventListener('click', exportReading);
 get('/api/version').then(({ library }) => { $('library').textContent = library; }, () => {}); // it stays a dash with an older server
