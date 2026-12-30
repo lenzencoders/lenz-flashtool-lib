@@ -61,7 +61,9 @@ const hex = (value, digits) => `0x${value.toString(16).toUpperCase().padStart(di
 const signed = (value) => (value > 0 ? '+' : value < 0 ? '−' : '') + Math.abs(value);
 const grouped = (value) => value.toLocaleString('en').replaceAll(',', ' ');
 const ORIGINAL_ZERO = 'Original';
-const zeroText = (offset) => (offset === 0 ? ORIGINAL_ZERO : degreesMinutesSeconds(offset * 360 / 2 ** 24));
+const OFFSET_STEPS = 2 ** 24; // in one turn
+const offsetAngle = (offset) => degreesMinutesSeconds(offset * 360 / OFFSET_STEPS);
+const zeroText = (offset) => (offset === 0 ? ORIGINAL_ZERO : offsetAngle(offset));
 const orMissing = (value, missing = 'Not set') => value ?? missing;
 
 function element(tag, attributes = {}, ...children) {
@@ -121,6 +123,48 @@ function degreesMinutesSeconds(degrees) {
   const hundredths = Math.floor(degrees * 360000); // whole numbers, so that seconds never show as 60.00
   const pad = (value, length) => String(value).padStart(length, '0');
   return `${Math.floor(hundredths / 360000)}° ${pad(Math.floor(hundredths / 6000) % 60, 2)}′ ${pad((hundredths % 6000 / 100).toFixed(2), 5)}″`;
+}
+
+/** Reads "45 30 12.5", "45° 30′ 12.5″" or "45.5" as degrees. Returns null if it is not an angle from 0° to below 360°. */
+function parseAngle(text) {
+  const number = String.raw`(\d+(?:\.\d*)?)\s*`;
+  const pattern = new RegExp(`^${number}(?:°|\\s|$)\\s*(?:${number}(?:[′']|\\s|$)\\s*(?:${number}[″"]?)?)?$`);
+  const parts = text.trim().replaceAll(',', '.').match(pattern);
+  if (!parts) return null;
+  const [degrees, minutes, seconds] = parts.slice(1).map((part) => Number(part ?? 0));
+  const angle = degrees + minutes / 60 + seconds / 3600;
+  return minutes < 60 && seconds < 60 && angle < 360 ? angle : null;
+}
+
+/**
+ * Puts the signs into an angle while it is typed: "4530125" becomes "45° 30′ 12.5". A part ends when it is full or no
+ * other digit fits, or at a space. So 12° is typed "12 " or "012". Text that cannot be an angle stays as it is.
+ */
+function addAngleSigns(text) {
+  const [limits, lengths, signs] = [[360, 60, 60], [3, 2, 2], ['° ', '′ ', '″']];
+  const parts = [''];
+  for (const char of text.replaceAll(',', '.').replaceAll("'", '′').replaceAll('"', '″')) {
+    const at = parts.length - 1;
+    const part = parts[at];
+    if (char === '.') {
+      if (part === '' && at > 0) parts.pop(); // the sign came before the point of "45.5"
+      if (!parts.at(-1).includes('.')) parts.push(`${parts.pop()}.`);
+    } else if (/\d/.test(char)) {
+      const isDecimal = part.includes('.');
+      if (isDecimal ? at < 2 || !/\.\d\d$/.test(part) : part.length < lengths[at] && Number(part + char) < limits[at]) parts[at] += char;
+      else if (at < 2) parts.push(char);
+      else if (!isDecimal) parts[at] += `.${char}`;
+    } else {
+      const sign = '°′″'.indexOf(char);
+      const isInPlace = sign === at || (sign === at - 1 && part === '');
+      if (!/\s/.test(char) && (sign < 0 || !isInPlace)) return text;
+      if (part !== '' && at < 2) parts.push('');
+    }
+  }
+  const at = parts.length - 1;
+  const part = parts[at];
+  const isFull = at < 2 ? /^\d+$/.test(part) && (part.length === lengths[at] || part * 10 >= limits[at]) : /\.\d\d$/.test(part);
+  return parts.map((each, i) => each + (i < at || isFull ? signs[i] : '')).join('');
 }
 
 /** Asks before something is switched off. Resolves to true or false. */
@@ -481,11 +525,12 @@ function setBusy(busy) {
 /** The settings can be changed only while the page shows what is in the encoder now. */
 function lockSettings(busy) {
   const locked = busy || last === null || $('values').classList.contains('old') || !$('settings-note').hidden;
-  for (const id of ['new-resolution', 'new-direction', 'zero', 'backup']) $(id).disabled = locked;
+  for (const id of ['new-resolution', 'new-direction', 'new-offset', 'new-offset-angle', 'zero', 'backup']) $(id).disabled = locked;
   const { resolution, direction, offset } = shownSettings();
   $('original-zero').disabled = locked || offset === 0;
   $('restore').disabled = locked || backups.length === 0;
-  $('save').disabled = locked || ($('new-resolution').value === resolution && $('new-direction').value === direction);
+  const isUnchanged = $('new-resolution').value === resolution && $('new-direction').value === direction && newOffset === offset;
+  $('save').disabled = locked || newOffset === null || isUnchanged;
 }
 
 function shownSettings() {
@@ -494,11 +539,38 @@ function shownSettings() {
 }
 
 function showSettings() {
-  const { resolution, direction } = shownSettings();
+  const { resolution, direction, offset } = shownSettings();
   $('new-resolution').value = resolution;
   $('new-direction').value = direction;
+  setNewOffset(offset);
   const [major, minor] = last.fixed.fields.ProgramVer.value.split('.').map(Number);
   $('settings-note').hidden = major > 1 || (major === 1 && minor >= 14);
+}
+
+let newOffset = null; // what the two offset fields say, or null if that is not an offset
+
+function parseOffset(text) {
+  const digits = text.replace(/\s/g, '');
+  return /^\d+$/.test(digits) && Number(digits) < OFFSET_STEPS ? Number(digits) : null;
+}
+
+/** Takes a new offset. The field in which it is being typed stays as it is, and the other one follows. */
+function setNewOffset(offset, typedIn = null) {
+  newOffset = offset;
+  const isInvalid = offset === null;
+  for (const [id, text] of [['new-offset', grouped], ['new-offset-angle', offsetAngle]]) {
+    if (id !== typedIn) $(id).value = isInvalid ? '' : text(offset);
+    $(id).setAttribute('aria-invalid', isInvalid && id === typedIn);
+  }
+  $('offset-note').hidden = !isInvalid;
+  $('offset-note').textContent = !isInvalid ? '' : typedIn === 'new-offset'
+    ? `Enter a whole number from 0 to ${grouped(OFFSET_STEPS - 1)}.`
+    : 'Enter degrees, minutes and seconds below 360°, for example 45 30 12.5.';
+}
+
+/** Writes both fields in full, when the typing is done. */
+function showNewOffset() {
+  if (newOffset !== null) setNewOffset(newOffset);
 }
 
 /** Asks the server to do something that interrupts the reading, then reads again. Resolves to the error, if any. */
@@ -530,17 +602,6 @@ async function changeEncoder(status, path, content = {}, unknownProblem = 'not_s
 
 const saveText = () => `A backup is written first. This writes to the flash memory of encoder ${last.fixed.fields.SerialNum.value ?? 'without serial number'} on channel ${last.channel} and restarts it. ${POWER_WARNING}`;
 
-async function saveSettings() {
-  const { resolution: oldResolution, direction: oldDirection } = shownSettings();
-  const [resolution, direction] = [$('new-resolution').value, $('new-direction').value];
-  const changes = [];
-  if (resolution !== oldResolution) changes.push(`Resolution: ${oldResolution}-bit → ${resolution}-bit.`);
-  if (direction !== oldDirection) changes.push(`Direction: ${oldDirection} → ${direction}. The zero position stays where it is.`);
-  if (await ask('Save in the encoder?', `${changes.join('\n')}\n\n${saveText()}`, 'Save')) {
-    await changeEncoder('Saving in the encoder', '/api/settings', { resolution: Number(resolution), direction });
-  }
-}
-
 /** The old and new zero position, both as an angle and as the raw offset. */
 const zeroChange = (offset) => {
   const old = shownSettings().offset;
@@ -554,6 +615,19 @@ async function setZero() {
   const old = `Zero position now: ${zeroText(offset)}, raw offset ${grouped(offset)}.`;
   const text = `${warning}The present position of the shaft becomes 0°. Hold the shaft still until the page reads again.\n${old}\n\n${saveText()}`;
   if (await ask('Set zero here?', text, 'Set zero')) await changeEncoder('Setting the zero position', '/api/zero');
+}
+
+async function saveSettings() {
+  const old = shownSettings();
+  const [resolution, direction] = [$('new-resolution').value, $('new-direction').value];
+  const offset = newOffset === old.offset ? null : newOffset; // null keeps the one in the encoder
+  const changes = [];
+  if (resolution !== old.resolution) changes.push(`Resolution: ${old.resolution}-bit → ${resolution}-bit.`);
+  if (direction !== old.direction) changes.push(`Direction: ${old.direction} → ${direction}.${offset === null ? ' The zero position stays where it is.' : ''}`);
+  if (offset !== null) changes.push(zeroChange(offset));
+  if (await ask('Save in the encoder?', `${changes.join('\n')}\n\n${saveText()}`, 'Save')) {
+    await changeEncoder('Saving in the encoder', '/api/output', { resolution: Number(resolution), direction, offset });
+  }
 }
 
 async function restoreOriginalZero() {
@@ -688,6 +762,28 @@ $('mode').addEventListener('change', selectMode);
 $('versions').addEventListener('click', readVersions);
 $('reset').addEventListener('click', resetFlashTool);
 $('save').addEventListener('click', saveSettings);
+$('new-offset').addEventListener('input', (event) => {
+  setNewOffset(parseOffset(event.target.value), 'new-offset');
+  lockSettings(false);
+});
+$('new-offset-angle').addEventListener('input', (event) => {
+  const field = event.target;
+  if (field.selectionStart === field.value.length) { // not while something in the middle is corrected
+    const isDeleting = event.inputType?.startsWith('delete');
+    field.value = isDeleting ? field.value.replace(/[°′]$/, '') : addAngleSigns(field.value); // a sign and its space go together
+  }
+  const angle = parseAngle(field.value);
+  setNewOffset(angle === null ? null : Math.round(angle / 360 * OFFSET_STEPS) % OFFSET_STEPS, 'new-offset-angle');
+  lockSettings(false);
+});
+for (const id of ['new-offset', 'new-offset-angle']) {
+  const field = $(id);
+  let isFirstClick = false;
+  field.addEventListener('change', showNewOffset);
+  // The first click selects everything, so that typing replaces the old value. The next one places the cursor
+  field.addEventListener('pointerdown', () => { isFirstClick = document.activeElement !== field; });
+  field.addEventListener('click', () => { if (isFirstClick && field.selectionStart === field.selectionEnd) field.select(); });
+}
 $('zero').addEventListener('click', setZero);
 $('original-zero').addEventListener('click', restoreOriginalZero);
 $('backup').addEventListener('click', () => changeEncoder('Backing up', '/api/backup', {}, 'no_backup'));

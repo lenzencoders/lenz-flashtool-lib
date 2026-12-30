@@ -8,9 +8,9 @@ r'''
 
 Changes the settings that an encoder keeps in its flash memory: resolution, direction and zero position.
 
-A backup is written before anything is changed. The encoder starts again before a change, so that nothing else that
-was left unsaved in it is saved too, and after it, so that it is locked again. A change counts as done only if the
-encoder reads back right after that.
+A backup is written before anything is changed. An encoder that is already unlocked starts again before a change, so that
+nothing else that was left unsaved in it is saved too. A locked one has nothing unsaved. Every encoder starts again after
+a change, so that it is locked. A change counts as done only if the encoder reads back right after that.
 
 Author:
     LENZ ENCODERS, 2020-2026
@@ -25,6 +25,7 @@ from .decode import decode_fixed_registers, is_blank, knows_settings_layout
 
 RESOLUTIONS = range(17, 25)  # bits
 DIRECTIONS = ('CW', 'CCW')
+OFFSETS = range(2 ** 24)  # steps of the zero offset in one turn
 _RESOLUTION_BITS, _DIRECTION_BIT, _OFFSET_BITS = 0x0E000000, 0x01000000, 0x00FFFFFF
 _FLASH_TIME = 0.3  # the power stays on at least this long after saveflash, whatever the encoder reports
 _WAIT_TIME = 2.0
@@ -58,7 +59,7 @@ def save_settings(client: EncoderClient, channel: int, serial: Optional[str], ba
         offset: The zero offset in 1/2**24 of a turn. 0 is the original zero position.
     """
     if (resolution not in (None, *RESOLUTIONS) or direction not in (None, *DIRECTIONS)
-            or offset is not None and not 0 <= offset <= _OFFSET_BITS):
+            or offset is not None and offset not in OFFSETS):
         raise ValueError(f'Invalid settings: {resolution}, {direction}, {offset}')
 
     def change(config: int) -> int:
@@ -106,7 +107,8 @@ def _save(client: EncoderClient, channel: int, serial: Optional[str], back_up: C
         raise OldFirmwareError(f'Encoder firmware {version}')
     back_up()
     try:
-        client.restart_encoders(channel)
+        if _state(shown, 'SetupLock') != SetupLock.LOCKED:  # only a restart locks it, so it can hold unsaved changes
+            client.restart_encoders(channel)
         client.run_command('unlocksetup')
         client.run_command('unlockflash')
         registers = _wait_for(client, _is_unlocked)

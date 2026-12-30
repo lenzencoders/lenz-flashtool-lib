@@ -31,7 +31,7 @@ from .backups import DEFAULT_FOLDER, BackupError, BackupFolder
 from .client import MODES, DamagedReplyError, NoEncoderError, NoReplyError, ReadError
 from .console import events_in_terminal, print_error, print_start
 from .session import ConnectionFailedError, EncoderSession, connect_flashtool, connect_simulator
-from .settings import DIRECTIONS, RESOLUTIONS, NotSavedError, OldFirmwareError, OtherEncoderError
+from .settings import DIRECTIONS, OFFSETS, RESOLUTIONS, NotSavedError, OldFirmwareError, OtherEncoderError
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +112,7 @@ class _Handler(BaseHTTPRequestHandler):
         actions_with_values: Dict[str, Callable[[Dict[str, Any]], Callable[[], None]]] = {
             '/api/channel': self._channel_selection,
             '/api/mode': self._mode_selection,
-            '/api/settings': self._output_change,
+            '/api/output': self._output_change,
             '/api/zero': self._encoder_action(session.save_zero),
             '/api/original-zero': self._encoder_action(session.save_original_zero),
             '/api/backup': self._encoder_action(session.back_up),
@@ -154,7 +154,8 @@ class _Handler(BaseHTTPRequestHandler):
         channel, serial = self._encoder(request)
         resolution = self._choice(request, 'resolution', RESOLUTIONS)
         direction = self._choice(request, 'direction', DIRECTIONS)
-        return lambda: self.server.session.save_output(channel, serial, resolution, direction)
+        offset = self._choice(request, 'offset', OFFSETS) if request.get('offset') is not None else None
+        return lambda: self.server.session.save_output(channel, serial, resolution, direction, offset)
 
     def _restoring(self, request: Dict[str, Any]) -> Callable[[], None]:
         channel, serial = self._encoder(request)

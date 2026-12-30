@@ -643,6 +643,23 @@ class TestSettings:
         assert self.config(port) == (0x06000000 if direction == 'CW' else 0x07000000)
         assert backups.find(self.SERIAL)[0]['offset'] == 0x200000
 
+    @pytest.mark.parametrize('direction', ['CW', 'CCW'])
+    @pytest.mark.parametrize('offset', [0, 1, 0x800000, 0xFFFFFF])
+    def test_offset_is_saved_and_keeps_the_rest(self, offset, direction, backups):
+        port = self.port()
+        session = session_with(port)
+        session.save_output(2, self.SERIAL, 20, direction, offset)
+        port.encoders[2].restart()
+        assert self.config(port) == (0x06000000 if direction == 'CW' else 0x07000000) + offset
+        assert backups.find(self.SERIAL)[0]['offset'] == 0x200000
+
+    @pytest.mark.parametrize('offset', [-1, 0x1000000])
+    def test_invalid_offset(self, offset):
+        port = self.port()
+        with pytest.raises(ValueError):
+            session_with(port).save_output(2, self.SERIAL, 20, 'CW', offset)
+        assert self.config(port) == 0x0E200000
+
     def test_other_unsaved_changes_are_not_saved(self):
         port = self.port()
         client = EncoderClient(port)
@@ -651,6 +668,17 @@ class TestSettings:
         assert port.encoders[2].fixed[0x10:0x12] == b'\x01\x02'
         session_with(port).save_output(2, self.SERIAL, 20, 'CW')
         assert port.encoders[2].fixed[0x10:0x12] == SimulatedEncoder().fixed[0x10:0x12]
+
+    @pytest.mark.parametrize('is_unlocked, restarts', [(False, 1), (True, 2)])
+    def test_only_an_unlocked_encoder_is_restarted_first(self, is_unlocked, restarts):
+        port = self.port()
+        if is_unlocked:
+            EncoderClient(port).run_command('unlocksetup')
+        count, restart = [], port.encoders[2].restart
+        port.encoders[2].restart = lambda: (count.append(1), restart())
+        session_with(port).save_output(2, self.SERIAL, 20, 'CW')
+        assert len(count) == restarts
+        assert self.config(port) == 0x06200000
 
     def test_encoder_is_locked_afterwards(self):
         port = self.port()
@@ -730,13 +758,15 @@ class TestSettings:
 
         def every_second(frame):
             reply = answer(frame)
-            if frame[3] != 0x82 or 0x0B not in commands:  # the encoder is not restarted yet
+            is_saving = port.encoders[2]._state('SetupLock') or 0x0B in commands  # unlocked, or already restarted
+            if frame[3] != 0x82 or not is_saving:
                 return reply
             count[0] += 1
             return reply if count[0] % 2 else reply[:20]
         port.answer = every_second
         session.save_output(2, self.SERIAL, 19, 'CCW')
         assert self.config(port) == 0x05200000
+        assert count[0] > 4  # not only after the restart
 
     @pytest.mark.parametrize('resolution, direction', [(16, 'CW'), (25, 'CW'), (24, 'cw')])
     def test_invalid_settings(self, resolution, direction):
@@ -772,6 +802,7 @@ class TestBackups:
         lambda session, serial: session.save_output(2, serial, 18, 'CCW'),
         lambda session, serial: session.save_zero(2, serial),
         lambda session, serial: session.save_original_zero(2, serial),
+        lambda session, serial: session.save_output(2, serial, 24, 'CW', 5),
     ])
     def test_every_change_can_be_undone(self, change, backups):
         port = self.port()
@@ -1042,7 +1073,7 @@ class TestServer:
     def test_encoder_settings_can_be_changed(self, serve):
         url = serve(SimulatedPort())
         body = b'{"channel": 2, "serial": "1F07A3", "resolution": 18, "direction": "CCW"}'
-        assert self.post(url, '/api/settings', body)[0] == 200
+        assert self.post(url, '/api/output', body)[0] == 200
         assert self.post(url, '/api/zero', b'{"channel": 2, "serial": "1F07A3"}')[0] == 200
         config = json.loads(self.get(url + '/api/registers')[1])['fixed']['fields']['OutCfg']['value']
         assert (config['resolution'], config['direction']) == ('18-bit', 'CCW') and config['position_offset']
@@ -1074,7 +1105,7 @@ class TestServer:
         commands = commands_sent_to(port)
         url = serve(port)
         body = b'{"channel": 2, "serial": "1F07A3", "resolution": 18, "direction": "CCW"}'
-        for path in ('/api/settings', '/api/zero', '/api/original-zero', '/api/backup', '/api/restore'):
+        for path in ('/api/output', '/api/zero', '/api/original-zero', '/api/backup', '/api/restore'):
             assert self.post(url, path, body, origin='http://example.com')[0] == 403
             assert self.get(urllib.request.Request(url + path, data=body))[0] == 403
             assert self.get(url + path)[0] == 404
@@ -1089,8 +1120,23 @@ class TestServer:
         commands = commands_sent_to(port)
         request = {'channel': 2, 'serial': '1F07A3', 'resolution': 20, 'direction': 'CW', **change}
         url = serve(port)
-        assert self.post(url, '/api/settings', json.dumps(request).encode())[0] == 400
+        assert self.post(url, '/api/output', json.dumps(request).encode())[0] == 400
         assert self.post(url, '/api/zero', b'{"channel": 2}')[0] == 400  # no serial number
+        assert commands == []
+
+    def test_offset_can_be_set(self, serve):
+        url = serve(SimulatedPort())
+        body = b'{"channel": 2, "serial": "1F07A3", "resolution": 20, "direction": "CW", "offset": 5873760}'
+        assert self.post(url, '/api/output', body)[0] == 200
+        config = json.loads(self.get(url + '/api/registers')[1])['fixed']['fields']['OutCfg']['value']
+        assert config['position_offset'] == 5873760
+
+    @pytest.mark.parametrize('offset', [-1, 0x1000000, 5.0, '5', True])
+    def test_invalid_offset_requests(self, serve, offset):
+        port = SimulatedPort()
+        commands = commands_sent_to(port)
+        request = {'channel': 2, 'serial': '1F07A3', 'resolution': 20, 'direction': 'CW', 'offset': offset}
+        assert self.post(serve(port), '/api/output', json.dumps(request).encode())[0] == 400
         assert commands == []
 
     def test_unknown_post_path(self, serve):

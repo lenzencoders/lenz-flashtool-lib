@@ -151,15 +151,17 @@ class EncoderSession:
         self._run(lambda client: client.restart_encoders(self._channel))
         logger.info('Encoder restarted')
 
-    def save_output(self, channel: int, serial: Optional[str], resolution: int, direction: str) -> None:
+    def save_output(self, channel: int, serial: Optional[str], resolution: int, direction: str,
+                    offset: Optional[int] = None) -> None:
         """
-        Saves the resolution (17 to 24 bits) and the direction ('CW' or 'CCW') in the encoder and restarts it.
+        Saves the resolution (17 to 24 bits), the direction ('CW' or 'CCW') and the zero offset (in 1/2**24 of a turn,
+        None keeps the present one) in the encoder and restarts it.
 
         Raises:
             OtherEncoderError: If the encoder with this serial number is not on this channel, or the channel is
                 not selected. Nothing is changed then.
         """
-        self._save_settings(channel, serial, lambda: {'resolution': resolution, 'direction': direction})
+        self._save_settings(channel, serial, lambda: {'resolution': resolution, 'direction': direction, 'offset': offset})
 
     def save_zero(self, channel: int, serial: Optional[str]) -> None:
         """Saves the present position as the zero position and restarts the encoder. Raises like ``save_output``."""

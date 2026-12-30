@@ -66,17 +66,19 @@
         <section><h2>Output and signal</h2><table id="output"></table></section>
         <section id="settings"><h2>Encoder settings</h2>
           <div>
-            <label for="new-resolution">Resolution</label>
-            <select id="new-resolution">
+            <select id="new-resolution" aria-label="Resolution" title="Resolution">
               <option value="17">17-bit</option><option value="18">18-bit</option><option value="19">19-bit</option><option value="20">20-bit</option>
               <option value="21">21-bit</option><option value="22">22-bit</option><option value="23">23-bit</option><option value="24">24-bit</option>
             </select>
-            <label for="new-direction">Direction</label>
-            <select id="new-direction"><option value="CW">CW counts up</option><option value="CCW">CCW counts up</option></select>
-            <button id="save" class="primary">Save resolution and direction</button>
-            <span>Zero position</span>
-            <button id="zero">Set zero here</button>
-            <button id="original-zero">Restore original zero</button>
+            <select id="new-direction" aria-label="Direction" title="Direction"><option value="CW">CW counts up</option><option value="CCW">CCW counts up</option></select>
+            <input id="new-offset" inputmode="numeric" autocomplete="off" aria-label="Zero offset, raw" title="Zero offset, raw" aria-describedby="offset-note">
+            <input id="new-offset-angle" placeholder="___° __′ __.__″" autocomplete="off" aria-label="Zero offset, angle" title="Zero offset in degrees, minutes and seconds" aria-describedby="offset-note">
+            <p id="offset-note" role="status" hidden></p>
+            <div>
+              <button id="save" class="primary" title="Save resolution, direction and zero offset">Save</button>
+              <button id="zero" title="Make the present position of the shaft 0°">Set zero here</button>
+              <button id="original-zero" title="Remove the zero offset">Restore zero</button>
+            </div>
           </div>
           <p id="settings-note" hidden>Changing these needs encoder firmware 1.14 or newer.</p>
         </section>
