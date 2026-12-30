@@ -10,6 +10,7 @@
 const LIVE_INTERVAL = 150; // ms between live readings
 const GRAPH_READINGS = 120; // about 20 seconds
 const LIVE_FAILURES_ALLOWED = 3; // one lost frame is not worth an alarm
+const BANKS = 37; // 0 to 36
 
 const PROBLEMS = {
   connection: 'The FlashTool cannot be reached. Check the USB cable, and close any other program that uses it. Then read again.',
@@ -333,7 +334,6 @@ function showRegisters(reading) {
   }
   if (harmonics) harmonicChart(harmonics);
   byteGrid('fixed-bytes', reading.fixed.bytes, 0x40);
-  byteGrid('bank-bytes', reading.calibration.bytes, 0x00);
 
   const again = marked; // keep the selection when reading again
   marked = null;
@@ -519,6 +519,7 @@ let last = null;
 
 function setBusy(busy) {
   for (const button of [$('read'), $('reboot'), $('mode'), $('versions'), $('reset'), ...$('channels').children]) button.disabled = busy;
+  $('bank').disabled = busy || last === null || $('values').classList.contains('old');
   lockSettings(busy);
 }
 
@@ -636,6 +637,35 @@ async function restoreOriginalZero() {
   }
 }
 
+// ---- banks
+
+let shownBank = 0;
+
+/** Shows the bytes of the selected bank. Bank 0 is part of every reading, the others are read here. */
+async function showBank() {
+  const bank = Number($('bank').value);
+  let { bytes } = last.calibration;
+  if (bank !== 0) {
+    const query = new URLSearchParams({ channel: last.channel, bank });
+    const serial = last.fixed.fields.SerialNum.value;
+    if (serial !== null) query.set('serial', serial);
+    ({ bytes } = await get(`/api/bank?${query}`));
+    if (Number($('bank').value) !== bank) return; // another one was selected in the meantime
+  }
+  byteGrid('bank-bytes', bytes, 0x00);
+  shownBank = bank;
+}
+
+async function selectBank() {
+  try {
+    await showBank();
+  } catch (error) {
+    $('bank').value = shownBank;
+    await readAll(); // meets the same problem and shows it, if it is still there
+    if ($('problem').hidden) showProblem(error);
+  }
+}
+
 // ---- backups
 
 let backups = []; // of the shown encoder, the latest first
@@ -711,11 +741,15 @@ async function readAll() {
   try {
     last = await get('/api/registers');
     const encoder = `${last.channel} ${last.fixed.fields.SerialNum.value}`;
-    if (encoder !== graphEncoder) clearGraph();
+    if (encoder !== graphEncoder) {
+      clearGraph();
+      $('bank').value = 0;
+    }
     graphEncoder = encoder;
     showFlashTool(last);
     showRegisters(last);
     showSettings();
+    await showBank();
     await readBackups();
     showProblem(null);
     $('status').textContent = `All registers read at ${last.read_at.slice(11, 19)}, checksums OK`;
@@ -794,6 +828,8 @@ for (const button of $('channels').children) {
     if (button.getAttribute('aria-pressed') === 'false') change('Selecting the channel', '/api/channel', { channel: Number(button.dataset.channel) });
   });
 }
+$('bank').append(...Array.from({ length: BANKS }, (_, bank) => element('option', { value: bank }, `Bank ${bank}`)));
+$('bank').addEventListener('change', selectBank);
 $('export').addEventListener('click', exportReading);
 get('/api/version').then(({ library }) => { $('library').textContent = library; }, () => {}); // it stays a dash with an older server
 readAll();

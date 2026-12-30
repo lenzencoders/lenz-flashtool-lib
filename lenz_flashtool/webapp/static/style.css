@@ -121,6 +121,8 @@ tr:first-child > * { border-top-color: var(--ink) }
 
 /* Register bytes */
 footer { background: #f1f3f4; border-top: 1px solid var(--rule); padding: 15px 30px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 44px }
+footer h2 { display: flex; align-items: center; gap: 4px; min-height: 30px }
+footer select { min-height: 30px; font-size: 16px }
 footer p { grid-column: 1 / -1; font-size: 13px; color: var(--mid) }
 .hex { display: grid; grid-template-columns: 46px repeat(16, 1fr); font: 14px/23px Menlo, Consolas, monospace; text-align: center }
 .hex b { font-weight: 400; color: var(--mid); text-align: left }
@@ -146,7 +148,7 @@ footer p { grid-column: 1 / -1; font-size: 13px; color: var(--mid) }
 @media (max-width: 520px) {
   header { flex-wrap: wrap }
   header p { flex-basis: 100% }
-  button, select, input { min-height: 44px }
+  button, select, footer select, input { min-height: 44px }
   #flashtool dl { flex-basis: 100%; margin: 4px 0 }
   .hex { font-size: 11px; grid-template-columns: 34px repeat(16, 1fr) }
   .harmonics { grid-template-columns: 1fr }

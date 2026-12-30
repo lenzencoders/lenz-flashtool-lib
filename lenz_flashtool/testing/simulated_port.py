@@ -77,6 +77,11 @@ def _sample_calibration_bank() -> bytearray:
     return bytearray(amplitude + coarse + harmonics)
 
 
+def _sample_firmware_bank() -> bytearray:
+    # CRC32 and date of the firmware, the same of the bootloader, then the length of the firmware
+    return bytearray(struct.pack('<4IH', 0x7C41E09B, 0x20261102, 0x15D8A3F6, 0x20260304, 23040).ljust(_BANK_SIZE, b'\0'))
+
+
 class SimulatedEncoder:
     """
     One encoder with its registers and a shaft that turns with the clock.
@@ -98,7 +103,7 @@ class SimulatedEncoder:
         self.fixed = _sample_fixed_registers()
         serial_at = BiSSBank.DEV_SN_REG_INDEX - _FIXED_START
         self.fixed[serial_at:serial_at + len(serial_number)] = serial_number
-        self.banks: Dict[int, bytearray] = {0: _sample_calibration_bank()}
+        self.banks: Dict[int, bytearray] = {0: _sample_calibration_bank(), 1: _sample_firmware_bank()}
         self.status = 0b11
         self._start = start
         self._counter = 0

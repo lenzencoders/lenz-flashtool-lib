@@ -8,7 +8,7 @@ r'''
 
 HTTP server behind ``lenz-flashtool-cli server``.
 
-It serves one page, three JSON routes that read, and ten that change something in the FlashTool, the encoder or the
+It serves one page, five JSON routes that read, and ten that change something in the FlashTool, the encoder or the
 backups, to this computer only.
 
 Author:
@@ -29,7 +29,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .. import __version__
 from .backups import DEFAULT_FOLDER, BackupError, BackupFolder
-from .client import MODES, DamagedReplyError, NoEncoderError, NoReplyError, ReadError
+from .client import BANKS, MODES, DamagedReplyError, NoEncoderError, NoReplyError, ReadError
 from .console import events_in_terminal, print_error, print_start
 from .session import ConnectionFailedError, EncoderSession, connect_flashtool, connect_simulator
 from .settings import DIRECTIONS, OFFSETS, RESOLUTIONS, NotSavedError, OldFirmwareError, OtherEncoderError
@@ -96,6 +96,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_reading(self.server.session.read_registers)
         elif path == '/api/live':
             self._send_reading(self.server.session.read_live)
+        elif path == '/api/bank':
+            self._send_bank(query)
         elif path == '/api/backups':
             self._send_reading(lambda: self.server.session.list_backups(query.get('serial', [None])[0]))
         else:
@@ -137,6 +139,16 @@ class _Handler(BaseHTTPRequestHandler):
             action()
             return session.flashtool
         self._send_reading(act)
+
+    def _send_bank(self, query: Dict[str, List[str]]) -> None:
+        try:
+            numbers = {name: int(query.get(name, [''])[0]) for name in ('channel', 'bank')}
+            channel, bank = self._choice(numbers, 'channel', (1, 2)), self._choice(numbers, 'bank', BANKS)
+        except ValueError:
+            self.send_error(HTTPStatus.BAD_REQUEST)
+            return
+        serial = query.get('serial', [None])[0]
+        self._send_reading(lambda: self.server.session.read_bank(channel, serial, bank))
 
     def _read_json(self) -> Dict[str, Any]:
         size = int(self.headers.get('Content-Length', 0))

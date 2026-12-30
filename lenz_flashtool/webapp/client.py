@@ -25,6 +25,7 @@ from ..flashtool.hex_utils import calculate_checksum, generate_byte_line
 from ..flashtool.uart import UartBootloaderCmd, UartCmd
 
 BANK_SIZE = int(BiSSBank.FIXED_BANK_SIZE)
+BANKS = range(BiSSBank.BISS_USERBANK_START + BiSSBank.BANKS_PER_PAGE)  # above them the encoder repeats old data
 MODES = {'spi_spi': 0, 'ab_uart': 1, 'spi_uart_irs': 2, 'ab_spi': 3, 'default_spi': 4}  # channel 1, then channel 2
 DEFAULT_MODE = 'default_spi'  # after power-on and after a reset. Channel 1 is off
 _HEADER_SIZE = 4

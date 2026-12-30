@@ -1023,6 +1023,30 @@ class TestServer:
         status, body = self.get(url + '/api/live')
         assert status == 200 and json.loads(body)['angle']['crc_ok']
 
+    def test_every_bank_can_be_read(self, serve):
+        port = SimulatedPort()
+        encoder = port.encoders[2]
+        encoder.fixed[BANK_SELECT] = 3
+        encoder.banks.update({bank: bytearray([bank] * 64) for bank in range(1, 37)})
+        url = serve(port)
+        for bank in range(37):
+            status, body = self.get(f'{url}/api/bank?channel=2&serial=1F07A3&bank={bank}')
+            assert status == 200 and json.loads(body) == {'bank': bank, 'bytes': list(encoder.banks[bank])}
+            assert encoder.fixed[BANK_SELECT] == 3
+
+    @pytest.mark.parametrize('query', ['channel=1&serial=1F07A3', 'channel=2&serial=1F025C', 'channel=2'])
+    def test_bank_of_another_encoder_is_not_shown(self, serve, query):
+        status, body = self.get(serve(SimulatedPort()) + f'/api/bank?bank=5&{query}')
+        assert status == 503 and json.loads(body)['error'] == 'other_encoder'
+
+    @pytest.mark.parametrize('query', ['', 'channel=2', 'bank=5', 'channel=2&bank=37', 'channel=2&bank=-1',
+                                       'channel=2&bank=x', 'channel=3&bank=5'])
+    def test_invalid_bank_requests(self, serve, query):
+        port = SimulatedPort()
+        commands = commands_sent_to(port)
+        assert self.get(serve(port) + f'/api/bank?{query}')[0] == 400
+        assert commands == []
+
     @pytest.mark.parametrize('change, code', [
         (lambda reply: b'', 'no_reply'),
         (lambda reply: reply[:-1] + bytes([reply[-1] ^ 1]), 'damaged_reply'),

@@ -23,7 +23,7 @@ from ..flashtool.core import FlashTool
 from ..flashtool.errors import FlashToolError
 from ..testing.simulated_port import SimulatedPort
 from .backups import BackupError, BackupFolder
-from .client import DEFAULT_MODE, MODES, DamagedReplyError, EncoderClient, NoEncoderError, NoReplyError, ReadError
+from .client import BANKS, DEFAULT_MODE, MODES, DamagedReplyError, EncoderClient, NoEncoderError, NoReplyError, ReadError
 from .decode import decode_calibration_bank, decode_fixed_registers, is_blank
 from .settings import NotSavedError, OldFirmwareError, OtherEncoderError, expect_encoder, save_settings, save_zero
 
@@ -194,6 +194,17 @@ class EncoderSession:
             reading = self._read_registers(client)
             self._log_encoder(reading['fixed']['fields'])
             return reading
+        return self._run(action)
+
+    def read_bank(self, channel: int, serial: Optional[str], bank: int) -> Dict[str, Any]:
+        """Reads the bytes of one bank, 0 to 36. Raises like ``save_output``."""
+        if bank not in BANKS:
+            raise ValueError(f'Invalid bank: {bank}')
+
+        def action(client: EncoderClient) -> Dict[str, Any]:
+            self._expect_channel(channel)
+            fields = decode_fixed_registers(expect_encoder(client, serial))
+            return {'bank': bank, 'bytes': list(client.read_bank(bank, selected=fields['BankSelect']['value']))}
         return self._run(action)
 
     def read_live(self) -> Dict[str, Any]:
