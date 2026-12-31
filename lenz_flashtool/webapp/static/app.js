@@ -1013,6 +1013,7 @@ function exportReading() {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
+$('year').textContent = new Date().getFullYear();
 drawRing();
 new ResizeObserver(drawGraph).observe($('graph-plot'));
 $('graph-plot').addEventListener('pointermove', (event) => {
