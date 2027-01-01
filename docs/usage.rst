@@ -248,7 +248,7 @@ Update firmware on a BiSS C encoder device:
    import sys
    import lenz_flashtool as lenz
 
-   VERSION = 'SAB039_2_1_2_3.hex', '2.1.2.3'  # The version is the one in the file name. The nonce file belongs to the HEX file and must be in the same folder.
+   FILE, VERSION = 'SAB039_2_1_2_3.hex', '2.1.2.3'  # The version is the one in the file name. The nonce file belongs to the HEX file and must be in the same folder.
 
    with lenz.FlashTool(port_description_prefixes=('XR21V',)):
        lenz.biss_send_hex(FILE, pbar=True)   # closes the port at the end
