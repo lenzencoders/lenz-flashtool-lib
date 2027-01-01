@@ -6,12 +6,12 @@ Edit the tables below, then run from anywhere:
     python assets/generate_diagrams.py
     python setup_sphinx_docs.py
 
-The SVG files are written next to this script. Colors use the CSS variables of the docs theme
+The SVG files are written to docs/images. Colors use the CSS variables of the docs theme
 (custom.css), so the diagrams follow its light/dark switch when they are inlined in a page.
 """
 from pathlib import Path
 
-OUT_DIR = Path(__file__).resolve().parent
+OUT_DIR = Path(__file__).resolve().parent.parent / 'docs' / 'images'
 
 # FlashTool socket: pin -> (signal, channel). Pins that are not listed are drawn as unused.
 FLASHTOOL_PINS = {

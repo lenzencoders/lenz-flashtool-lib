@@ -43,7 +43,7 @@ Quick Start
 
 To get started, 
 
-- connect LENZ FlashTool device and an encoder, 
+- connect LENZ FlashTool device and an encoder (see :ref:`connecting-an-encoder`), 
 - install XR21V1410 USB-UART driver, 
 - install the library 
 - and try a simple reading command:
@@ -81,7 +81,13 @@ For CLI usage:
 
 .. code-block:: bash
 
-   python -m lenz_flashtool.biss.cli readserial
+   lenz-flashtool-cli  readserial
+
+To read and set up the encoder in your browser (see :ref:`web-page`), without writing code, run 
+
+.. code-block:: bash
+
+   lenz-flashtool-cli  server 
 
 See :doc:`installation` for setup instructions and :doc:`usage` for more examples.
 

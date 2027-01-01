@@ -98,6 +98,62 @@ Installation Steps
 
       lenz-flashtool-cli readserial
 
+.. _connecting-an-encoder:
+
+Connecting an Encoder
+---------------------
+
+The 15-pin socket of the LENZ FlashTool carries two encoder channels:
+
+- **Channel 2** is the default channel for connecting a LENZ encoder.
+- **Channel 1** is for a reference encoder: a more accurate encoder that the LENZ encoder is compared with
+  to build the compensation table (difftable) and calibrate the system.
+
+The pins are numbered as shown below, looking into the socket:
+
+.. figure:: images/flashtool_connector.png
+   :alt: Front view of the FlashTool 15-pin socket. Top row, left to right: pins 5 to 1. Middle row: pins 10 to 6. Bottom row: pins 15 to 11.
+   :width: 420px
+   :align: center
+   :figclass: lenz-figure
+
+   FlashTool connector, front view
+
+The same view with the signal on each pin:
+
+.. raw:: html
+   :file: images/flashtool_pinout.svg
+
+Channel 2: LENZ encoder
+~~~~~~~~~~~~~~~~~~~~~~~
+
+**IRS/MRS series**, 6-pin connector:
+
+.. raw:: html
+   :file: images/channel2_irs_mrs.svg
+
+**SAB series**, 8-pin connector. Encoder pins 3 (T+) and 4 (T-) are not connected to the FlashTool:
+
+.. raw:: html
+   :file: images/channel2_sab.svg
+
+Channel 1: reference encoder
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Connect the reference encoder by signal name. Its pin numbers depend on the model, so check its datasheet:
+
+.. raw:: html
+   :file: images/channel1_reference.svg
+
+Communication on channel 1 is off by default. Turn it on to read both encoders at the same time:
+
+.. code-block:: python
+
+   ft.select_flashtool_mode('spi_spi')
+   ft.encoder_power_cycle()      # channel 2
+   ft.encoder_ch1_power_cycle()  # channel 1
+   reference, encoder = ft.read_data_enc1_enc2_SPI(read_time=2.0)
+
 Troubleshooting
 ---------------
 

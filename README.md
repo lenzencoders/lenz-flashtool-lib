@@ -143,8 +143,7 @@ Each start writes a log to `biss_cli.log` in the current folder; choose another 
 
 - **To change resolution, direction or zero position, use the web page.** It makes a backup and checks the result. The CLI command `zeroing`
   alone changes nothing while the encoder is locked.
-- **Some commands cannot be undone and do not ask first.** `loadseriald` and `loaddevid` are permanent, and `loadkey` stores a key in the encoder.
-  `clearcalflash` and `cleardiflut` delete calibration data. Do not use them without instructions from LENZ.
+- **Some commands cannot be undone and do not ask first.** `clearcalflash` and `cleardiflut` delete calibration data. Do not use them without instructions from LENZ.
 
 ### Note on Naming
 The package is installed as `lenz-flashtool` (with a hyphen), but imported in Python as `lenz_flashtool` (with an underscore) due to Python’s naming conventions.

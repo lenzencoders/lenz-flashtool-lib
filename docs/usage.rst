@@ -3,61 +3,6 @@ Usage
 
 This section provides examples of using **lenz-flashtool** for firmware updates, calibration and CLI operations.
 
-Web page
---------
-
-The library has a local web page that shows the live angle and all parameters of the encoder. It also changes the resolution,
-the direction and the zero position, saves backups and updates the encoder firmware:
-
-.. code-block:: bash
-
-   lenz-flashtool-cli server          # with a FlashTool on USB
-   lenz-flashtool-cli server --demo   # with a simulated encoder, no hardware needed
-
-The page opens in your browser and only this computer can open it. Stop it with Ctrl+C. While it runs, do not use the FlashTool
-in another program. ``--port`` selects another web page port and ``--no-browser`` does not open the browser.
-
-Open the web page from another device
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The FlashTool can be connected to a computer without a screen, for example a Raspberry Pi. There are two ways to open its page.
-
-**SSH tunnel:** for one person. The connection is encrypted and nobody else in the network can open the page. Start the server on
-the Raspberry Pi:
-
-.. code-block:: bash
-
-   lenz-flashtool-cli server --no-browser
-
-Then connect from your own computer, with your user and host name and open ``http://localhost:8420`` there:
-
-.. code-block:: bash
-
-   ssh -L 8420:localhost:8420 pi@raspberrypi.local
-
-The page works as long as this SSH connection is open. The port must be the same on both sides. For another one, use
-``--port 8500`` and ``ssh -L 8500:localhost:8500``.
-
-**Local network:** for several people, or for a phone or tablet. Start the server with ``--lan`` (useful on a Raspberry Pi without a screen):
-
-.. code-block:: bash
-
-   lenz-flashtool-cli server --lan
-
-The terminal shows the addresses of the page and an access code. Open one of the addresses on the other device and type the code.
-The browser remembers it until the server stops: the code is new at every start.
-
-.. warning::
-      Use ``--lan`` only in a network that you trust. The connection is not encrypted. Everyone with the code can change the settings of
-      the encoder, update its firmware and switch its power off, also while somebody else uses the page.
-
-Notes for both ways:
-
-- The server stops when you log out of the Raspberry Pi. To keep it running, start it in ``tmux``.
-- If the FlashTool cannot be opened on Linux, your user may not have access to serial ports. On Raspberry Pi OS and Debian,
-  ``sudo usermod -aG dialout $USER`` gives it. Then log out and in again.
-- Backups are saved on the computer with the FlashTool, in ``lenz-encoder-backups`` in the home folder.
-
 Identify the encoder
 --------------------
 
@@ -427,29 +372,65 @@ This updates the firmware of the FlashTool, not of the encoder. It takes about 2
 The file ``app_1.0.14.hex`` gives the version ``0.1.0.14``. If the update stops with an error, or the log says
 ``Firmware CRC check failed!``, leave the FlashTool plugged in and run the program again.
 
-.. Calibrate an encoder using :mod:`lenz_flashtool.encproc`:
+.. _web-page:
 
-.. .. code-block:: python
+Web page
+--------
 
-..    from lenz_flashtool.encproc import EncoderProcessor
+The library has a local web page that shows the live angle and all parameters of the encoder. It also changes the resolution,
+the direction and the zero position, saves backups and updates the encoder firmware:
 
-..    # Initialize processor
-..    processor = EncoderProcessor(device_id="ENC123")
+.. code-block:: bash
 
-..    # Perform calibration
-..    processor.calibrate()
+   lenz-flashtool-cli server          # with a FlashTool on USB
+   lenz-flashtool-cli server --demo   # with a simulated encoder, no hardware needed
 
-.. See :mod:`lenz_flashtool.encproc` for more details.
+The page opens in your browser and only this computer can open it. Stop it with Ctrl+C. While it runs, do not use the FlashTool
+in another program. ``--port`` selects another web page port and ``--no-browser`` does not open the browser.
 
-.. Testing
-.. -------
+Open the web page from another device
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-.. Run tests with :mod:`lenz_flashtool.testing`:
+The FlashTool can be connected to a computer without a screen, for example a Raspberry Pi. There are two ways to open its page.
 
-.. .. code-block:: python
+**SSH tunnel:** for one person. The connection is encrypted and nobody else in the network can open the page. Start the server on
+the Raspberry Pi:
 
-..    from lenz_flashtool.testing import run_tests
+.. code-block:: bash
 
-..    run_tests(device_id="ENC123")
+   lenz-flashtool-cli server --no-browser
+
+Then connect from your own computer, with your user and host name and open ``http://localhost:8420`` there:
+
+.. code-block:: bash
+
+   ssh -L 8420:localhost:8420 pi@raspberrypi.local
+
+The page works as long as this SSH connection is open. The port must be the same on both sides. For another one, use
+``--port 8500`` and ``ssh -L 8500:localhost:8500``.
+
+**Local network:** for several people, or for a phone or tablet. Start the server with ``--lan`` (useful on a Raspberry Pi without a screen):
+
+.. code-block:: bash
+
+   lenz-flashtool-cli server --lan
+
+The terminal shows the addresses of the page and an access code. Open one of the addresses on the other device and type the code.
+The browser remembers it until the server stops: the code is new at every start.
+
+.. warning::
+      Use ``--lan`` only in a network that you trust. The connection is not encrypted. Everyone with the code can change the settings of
+      the encoder, update its firmware and switch its power off, also while somebody else uses the page.
+
+Notes for both ways:
+
+- The server stops when you log out of the Raspberry Pi. To keep it running, start it in ``tmux``.
+- If the FlashTool cannot be opened on Linux, your user may not have access to serial ports. On Raspberry Pi OS and Debian,
+  ``sudo usermod -aG dialout $USER`` gives it. Then log out and in again.
+- Backups are saved on the computer with the FlashTool, in ``lenz-encoder-backups`` in the home folder.
+
+
+More
+----
 
 For more examples, explore the :doc:`api` or refer to :doc:`getting_started`.

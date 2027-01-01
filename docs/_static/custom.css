@@ -885,3 +885,37 @@ html[data-theme="dark"] {
     --pst-color-table-row-zebra-high-bg: var(--lenz-bg);
     --pst-color-table-row-zebra-low-bg: var(--lenz-bg);
 }
+
+/* --------------------------------------------------------------------------
+ * Hardware figures: connector picture and wiring diagrams
+ * -------------------------------------------------------------------------- */
+
+figure.lenz-figure {
+    margin: 1.5rem 0 2rem;
+    padding: 2rem 1.5rem 1rem;
+    border: 1px solid var(--lenz-border-strong);
+    border-radius: 6px;
+    background: var(--lenz-surface);
+}
+
+html[data-theme] .bd-content figure.lenz-figure img {
+    max-width: 100%;
+    height: auto;
+    background: transparent;
+    filter: none;
+}
+
+figure.lenz-figure figcaption p {
+    margin: 0.75rem 0 0;
+    font-size: 0.875rem;
+    color: var(--lenz-text-muted);
+}
+
+svg.lenz-wiring,
+svg.lenz-pinout {
+    display: block;
+    width: 100%;
+    max-width: 720px;
+    height: auto;
+    margin: 1.5rem 0 2rem;
+}

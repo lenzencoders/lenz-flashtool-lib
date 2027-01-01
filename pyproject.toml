@@ -51,6 +51,14 @@ dependencies = [
     "numpy>=1.21.0",
 ]
 
+[project.optional-dependencies]
+docs = [
+    "sphinx",
+    "pydata-sphinx-theme",
+    "sphinx-design",
+    "sphinx-autodoc-typehints",
+]
+
 [project.urls]
 "Homepage" = "https://github.com/lenzencoders/lenz-flashtool-lib"
 "Source" = "https://github.com/lenzencoders/lenz-flashtool-lib"
