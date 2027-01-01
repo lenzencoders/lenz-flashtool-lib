@@ -17,3 +17,4 @@ update_version.py
 .vscode/
 .DS_Store
 docs/_build/
+sync2server.sh

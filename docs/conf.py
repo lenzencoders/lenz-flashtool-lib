@@ -3,15 +3,17 @@
 
 import re
 import sys
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))  # autodoc documents this copy of the library, not an installed one
+sys.path.insert(0, str(ROOT / 'docs' / '_ext'))
 
 # -- Project information -----------------------------------------------------
 
 project = 'lenz-flashtool'
-copyright = '2026, LENZ Encoders'
+copyright = f'{date.today().year}, LENZ Encoders'
 author = 'LENZ Encoders'
 # The version is only in lenz_flashtool/__init__.py. Read as text, so that the library is not imported here.
 release = re.search(r'^__version__ = "([^"]+)"', (ROOT / 'lenz_flashtool' / '__init__.py').read_text(encoding='utf-8'), re.M).group(1)
@@ -23,7 +25,9 @@ extensions = [
     'sphinx.ext.napoleon',
     'sphinx_autodoc_typehints',
     'sphinx_design',
+    'biss_tables',  # docs/_ext
 ]
+templates_path = ['_templates']
 exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store']
 language = 'en'
 
@@ -47,13 +51,12 @@ html_theme_options = {
         'alt_text': 'lenz-flashtool',
     },
     'navbar_start': ['navbar-logo'],
-    'navbar_center': ['navbar-nav'],
+    'navbar_center': ['section-nav'],  # docs/_templates
     'navbar_end': ['theme-switcher', 'navbar-icon-links'],
-    'show_nav_level': 3,  # show methods in the sidebar
     'use_edit_page_button': False,
     'icon_links': [],
 }
 
 html_sidebars = {
-    '**': ['sidebar-nav-bs', 'globaltoc.html'],
+    '**': ['globaltoc.html'],  # the whole tree, with the sections of the present page
 }

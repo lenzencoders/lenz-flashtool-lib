@@ -140,6 +140,7 @@ lenz-flashtool-cli sendhexfile firmware.hex y  # firmware update with a progress
 
 `-i` starts an interactive mode with Tab completion, `-v` shows more messages, and `--format json` gives JSON for some commands, such as `flags`.
 Each start writes a log to `biss_cli.log` in the current folder; choose another file with `--log-file`.
+All commands and options: [Command line](https://flashtool.lenzencoders.com/reference/command_line.html).
 
 - **To change resolution, direction or zero position, use the web page.** It makes a backup and checks the result. The CLI command `zeroing`
   alone changes nothing while the encoder is locked.

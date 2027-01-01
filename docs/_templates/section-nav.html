@@ -1,0 +1,11 @@
+{# The parts of the documentation in the top menu. Each link opens the first page of its part. #}
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    {%- for title, folder, first in [("Start", "start/", "start/installation"), ("Guides", "guides/", "guides/web_page"),
+                                     ("Reference", "reference/", "reference/command_line"), ("Help", "help/", "help/troubleshooting")] %}
+    <li class="nav-item{% if pagename.startswith(folder) %} current active{% endif %}">
+      <a class="nav-link nav-internal" href="{{ pathto(first) }}">{{ title }}</a>
+    </li>
+    {%- endfor %}
+  </ul>
+</nav>

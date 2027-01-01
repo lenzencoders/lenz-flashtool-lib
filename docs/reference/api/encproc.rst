@@ -1,6 +1,5 @@
-
-EncProc Module
-=============================
+Signal processing
+=================
 
 .. currentmodule:: lenz_flashtool.encproc
 

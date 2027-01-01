@@ -1,6 +1,5 @@
-
-BiSS CLI Module
-=============================
+Command line module
+===================
 
 .. currentmodule:: lenz_flashtool.biss.cli
 

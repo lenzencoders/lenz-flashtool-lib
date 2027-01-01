@@ -6,6 +6,7 @@ Build the documentation: docs/ -> docs/_build/html
 
 The pages, styles and pictures are edited in docs/. This script only builds them and never changes them.
 """
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -16,6 +17,7 @@ BUILD = DOCS / '_build'
 
 def main():
     """Build all pages from scratch. Extra arguments go to sphinx-build."""
+    shutil.rmtree(BUILD / 'html', ignore_errors=True)  # no pages that were renamed or deleted
     command = [sys.executable, '-m', 'sphinx', '-b', 'html', '-E', '-a', '-d', str(BUILD / 'doctrees')]
     return subprocess.run(command + sys.argv[1:] + [str(DOCS), str(BUILD / 'html')]).returncode
 

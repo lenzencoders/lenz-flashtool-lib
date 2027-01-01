@@ -1,6 +1,5 @@
-
-BiSS Module
-=============================
+BiSS
+====
 
 .. currentmodule:: lenz_flashtool.biss
 

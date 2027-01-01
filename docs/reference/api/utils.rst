@@ -1,6 +1,5 @@
-
-utils Module
-=============================
+Utilities
+=========
 
 .. currentmodule:: lenz_flashtool.utils
 

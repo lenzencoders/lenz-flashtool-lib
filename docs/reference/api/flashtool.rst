@@ -1,6 +1,5 @@
-
-FlashTool Module
-=============================
+FlashTool
+=========
 
 .. currentmodule:: lenz_flashtool.flashtool
 

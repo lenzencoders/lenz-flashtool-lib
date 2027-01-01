@@ -521,6 +521,53 @@ nav.bd-links p.caption {
     display: none;
 }
 
+/* The page tree on the left: plain text, the current page on a light blue field with a bar */
+.bd-sidebar-primary .caption {
+    font-weight: 600;
+    color: var(--lenz-text);
+}
+
+.bd-sidebar-primary :is(ul, li) {
+    list-style: none;
+}
+
+.bd-sidebar-primary li[class*="toctree-l"] > a {
+    display: block;
+    margin: 0 0 0 -12px;
+    padding: 0 8px 0 12px;
+    border-radius: 5px;
+    color: var(--lenz-text-soft);
+    text-decoration: none;
+}
+
+.bd-sidebar-primary li.toctree-l2 > a {
+    color: var(--lenz-text-muted);
+}
+
+.bd-sidebar-primary li[class*="toctree-l"] > a:hover {
+    color: var(--lenz-text);
+    background: var(--lenz-surface-hover);
+    text-decoration: none;
+}
+
+.bd-sidebar-primary li.current > a.current {
+    position: relative;
+    font-weight: 600;
+    color: var(--lenz-accent);
+    background: var(--lenz-accent-soft);
+}
+
+.bd-sidebar-primary li.current > a.current::before {
+    content: "";
+    position: absolute;
+    left: -8px;
+    top: 2px;
+    bottom: 2px;
+    width: 3px;
+    border-radius: 3px;
+    background: var(--lenz-accent);
+}
+
 /* Secondary (right) sidebar — page TOC */
 .bd-sidebar-secondary {
     font-size: 0.8125rem;

@@ -1,6 +1,5 @@
-
-lenz-flashtool Library API Reference
-====================================
+All public names
+================
 
 .. currentmodule:: lenz_flashtool
 

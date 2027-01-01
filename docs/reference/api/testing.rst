@@ -1,6 +1,5 @@
-
-testing Module
-=============================
+Testing
+=======
 
 .. currentmodule:: lenz_flashtool.testing
 
