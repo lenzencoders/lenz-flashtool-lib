@@ -6,9 +6,9 @@ This guide explains how to install the **lenz-flashtool** library and its depend
 Prerequisites
 -------------
 
-- Python 3.8 or higher
+- Python 3.10 or higher
 - pip (Python package manager)
-- XR21V1410 system driver for Windows (not required for Linux)
+- XR21V1410 USB-UART driver for Windows and macOS (not required for Linux)
 - LENZ FlashTool device
 - A BiSS C compatible encoder device (e.g., LENZ Encoders)
 
@@ -35,7 +35,7 @@ Installation Steps
             # Install library
             pip install lenz-flashtool
 
-      .. tab-item:: Linux
+      .. tab-item:: Linux/macOS
 
          .. code-block:: bash
 
@@ -53,9 +53,7 @@ Installation Steps
  
    .. code-block:: bash
 
-      # Update the library
       pip install --upgrade lenz-flashtool
-
 
    To deactivate the virtual environment when done:
    
@@ -64,14 +62,31 @@ Installation Steps
       deactivate
 
    .. note::
-      The package is installed as `lenz-flashtool` (with a hyphen), but imported in Python as `lenz_flashtool` (with an underscore) due to Python’s naming conventions.
+      The package is installed as ``lenz-flashtool`` (with a hyphen), but imported in Python as ``lenz_flashtool`` (with an underscore) due to Python’s naming conventions.
 
+2. **Prepare the USB connection**:
 
-2. **Install XR21V1410 USB-UART driver for Windows**:
+   .. tab-set::
 
-   Linux users can skip this step.
+      .. tab-item:: Windows
 
-   Download and install the driver from: https://www.maxlinear.com/product/interface/uarts/usb-uarts/xr21v1410
+         Download and install the XR21V1410 driver from https://www.maxlinear.com/product/interface/uarts/usb-uarts/xr21v1410
+
+      .. tab-item:: Linux
+
+         No driver is needed, but your user must have access to serial ports. On Raspberry Pi OS, Debian and Ubuntu, this gives it:
+
+         .. code-block:: bash
+
+            sudo usermod -aG dialout $USER
+
+         Then log out and in again. On other distributions the group can have another name.
+
+      .. tab-item:: macOS
+
+         Download and install the XR21V1410 driver from https://www.maxlinear.com/product/interface/uarts/usb-uarts/xr21v1410
+
+         If macOS asks, allow the driver in System Settings.
 
 3. **Verify the library installation**:
 
@@ -82,21 +97,18 @@ Installation Steps
       import lenz_flashtool
       print(lenz_flashtool.__version__)
 
-   This should display the version (e.g., ``0.1.0``).
+   This should display the version, for example |release|.
 
-3. **Try CLI (Optional)**:
+4. **Try the command line (optional)**:
 
-   A command-line interface is included with the library. You can test it:
-
-   .. code-block:: bash
-
-      python -m lenz_flashtool.biss.cli registers
-
-   If installed using ``pip``, you can also run:
+   Connect the FlashTool and an encoder (see :ref:`connecting-an-encoder`) and read the serial number of the encoder:
+   
 
    .. code-block:: bash
 
       lenz-flashtool-cli readserial
+
+   If your terminal does not find this command, use ``python -m lenz_flashtool.biss.cli readserial``.
 
 .. _connecting-an-encoder:
 
@@ -157,7 +169,8 @@ Communication on channel 1 is off by default. Turn it on to read both encoders a
 Troubleshooting
 ---------------
 
-- **ModuleNotFoundError**: Ensure pip installs to the correct Python environment. Use ``pip --version`` to check.
-- **FlashToolError: LENZ FlashTool not found!**: Ensure your FlashTool device is connected and the driver is installed (on Windows).
+- **Other ModuleNotFoundError**: Ensure pip installs to the correct Python environment. Use ``pip --version`` to check.
+- **FlashToolError: LENZ FlashTool not found!**: Ensure your FlashTool device is connected and the driver is installed (on Windows and macOS).
+- **Permission denied (Linux)**: Your user has no access to serial ports. See step 2.
 
 See :doc:`getting_started` for an introduction or :doc:`usage` for usage examples.

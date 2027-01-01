@@ -25,11 +25,11 @@ About LENZ Encoders
 
 **LENZ Encoders** are non-contact, bearingless absolute angle encoders based on inductive 
 position sensing through electromagnetic induction. They are designed for high-precision, 
-robust applications, offering resolutions up to 22 bits and operating speeds 
+robust applications, offering resolutions up to 24 bits and operating speeds 
 up to 38,000 RPM (e.g., IRS-I34 model). Key characteristics include:
 
 - **Ultra-lightweight and modular design**: Available in sizes from 34 mm to 150 mm (e.g., IRS-I34, IRS-I50, IRS-I150), consisting of two printed circuit boards for easy integration in space-constrained applications.
-- **High accuracy and stability**: Provides precise position data with resolutions ranging from 15 to 19 bits, insensitive to electromagnetic fields, permanent magnets, and electrical noise.
+- **High accuracy and stability**: Provides precise position data, insensitive to electromagnetic fields, permanent magnets, and electrical noise.
 - **Simple installation**: Bearingless and non-contact, making them ideal for harsh environments and high-speed operations.
 - **BiSS® C interface**: Supports synchronous, bidirectional data transmission for reliable communication.
 - **Cost-effective**: Modular solutions start at reasonable price for single units, with discounts for bulk orders.
@@ -44,7 +44,7 @@ Quick Start
 To get started, 
 
 - connect LENZ FlashTool device and an encoder (see :ref:`connecting-an-encoder`), 
-- install XR21V1410 USB-UART driver, 
+- install the XR21V1410 USB-UART driver (Windows and macOS only), 
 - install the library 
 - and try a simple reading command:
 

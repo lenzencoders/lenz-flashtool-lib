@@ -3,6 +3,9 @@ Usage
 
 This section provides examples of using **lenz-flashtool** for firmware updates, calibration and CLI operations.
 
+Some examples work only with certain encoder models or encoder firmware versions. They say so before the code.
+`Identify the encoder`_ shows how to read the model and the version.
+
 Identify the encoder
 --------------------
 
@@ -170,7 +173,7 @@ The correction table of the calibration is not in these registers, so neither of
 Firmware Update
 ---------------
 
-Update firmware on a BiSS C encoder device:
+Update the firmware of the encoder. You need two files from LENZ in the same folder: the HEX file and the nonce file that belongs to it.
 
 .. code-block:: python
 
@@ -179,21 +182,20 @@ Update firmware on a BiSS C encoder device:
 
    lenz.init_logging('flashtool.log', logging.INFO, logging.DEBUG)
    with lenz.FlashTool(port_description_prefixes=('XR21V',)) as ft:
-      lenz.biss_send_hex("SAB039_1_1_4.hex", pbar=True)
-
+       lenz.biss_send_hex('SAB039_2_1_2_3.hex', pbar=True)
 
 .. note::
-      The function ``lenz.biss_send_hex()`` from the ``lenz_flashtool.operations`` module is used here, not the ``FlashTool()`` class method.
+      This is the function ``lenz.biss_send_hex()`` from ``lenz_flashtool.flashtool.operations``, not a method of the ``FlashTool`` class.
 
-
-``biss_send_hex()`` does not tell you if the encoder runs the new firmware. This example reads the version afterwards:
+``biss_send_hex()`` does not tell you if the encoder runs the new firmware. This example reads the version
+afterwards and compares it with the one in the file name:
 
 .. code-block:: python
 
    import sys
    import lenz_flashtool as lenz
 
-   FILE, VERSION = 'SAB039_2_1_2_3.hex', '2.1.2.3'  # The version is the one in the file name. The nonce file belongs to the HEX file and must be in the same folder.
+   FILE, VERSION = 'SAB039_2_1_2_3.hex', '2.1.2.3'
 
    with lenz.FlashTool(port_description_prefixes=('XR21V',)):
        lenz.biss_send_hex(FILE, pbar=True)   # closes the port at the end
@@ -207,13 +209,11 @@ Update firmware on a BiSS C encoder device:
        sys.exit(f'Update failed: the encoder reports {version}, flags {flags}')
    print('Updated to', version)
 
-The version is the one in the file name. The nonce file belongs to the HEX file and must be in the same folder.
-
 Using the CLI:
 
 .. code-block:: bash
 
-   python -m lenz_flashtool.biss.cli sendhexfile .\SAB039_2_1_2_3.hex y
+   lenz-flashtool-cli sendhexfile SAB039_2_1_2_3.hex y
 
 Calibration
 -----------
@@ -234,10 +234,6 @@ the process. If the calibration does not finish in 30 seconds, ``wait_for_flag()
        print('Turn the shaft slowly...')
        ft.wait_for_flag('AmplitudeCalibration', AmplitudeCalibration.DONE, timeout=30)   # TimeoutError if it fails
        ft.encoder_power_cycle()
-
-.. note::
-      ``AmplitudeCalibration.DONE`` is for HAB039. The LENZ calibration scripts for SIB080 and SAB wait for state 2
-      instead, ``AmplitudeCalibration.SECOND_TURN``.
 
 Accuracy check
 --------------
@@ -262,9 +258,9 @@ at about 1 rpm. In this example both encoders must count up in the same directio
    lenz.plot(error - error.mean(), 'accuracy.png')
 
 Zeroing
------------
+-------
 
-The following example performs zeroing on a LENZ encoder. Resets position counter to zero at current mechanical position.
+The following example sets the zero position of the encoder to its current mechanical position and saves it.
 
 .. code-block:: python
 
@@ -285,7 +281,7 @@ The following example performs zeroing on a LENZ encoder. Resets position counte
 Change the encoder direction sensing
 ------------------------------------
 
-**Firmware 1.14 and newer:** ``set_resolution_and_direction()`` unlocks the encoder, writes the setting, saves it and restarts the encoder.
+``set_resolution_and_direction()`` unlocks the encoder, writes the setting, saves it and restarts the encoder.
 It also writes the resolution, which is 24 bits if you leave out ``bits``. This example keeps the present resolution:
 
 .. code-block:: python
@@ -298,7 +294,9 @@ It also writes the resolution, which is 24 bits if you leave out ``bits``. This 
        bits = 17 + (settings >> 25 & 7)
        ft.set_resolution_and_direction(bits=bits, direction='CCW')   # or 'CW'
 
-**Firmware before 1.14:** the commands ``set_dir_cw`` and ``set_dir_ccw`` change only the direction. You unlock, save and restart yourself:
+**Older firmware:**
+
+The commands ``set_dir_cw`` and ``set_dir_ccw`` change only the direction. You unlock, save and restart yourself:
 
 .. code-block:: python
 
@@ -317,14 +315,10 @@ It also writes the resolution, which is 24 bits if you leave out ``bits``. This 
        time.sleep(0.2)
        ft.encoder_power_cycle()
 
-.. warning::
-      Do not use these two commands with firmware 1.14 or newer. The byte order of the setting changed in 1.14 and it is not confirmed
-      that the commands follow it. If they do not, they move the zero position by one count and leave the direction as it is.
-
 Set the encoder resolution
 --------------------------
 
-The following example sets the resolution to 24 bits. It accepts 17 to 24 bits and needs encoder firmware 1.14 or newer.
+The following example sets the resolution to 24 bits. It accepts 17 to 24 bits.
 It also sets the direction, so use ``direction='CCW'`` for an encoder that counts up counterclockwise. The zero position stays as it is.
 
 .. code-block:: python
@@ -425,8 +419,7 @@ The browser remembers it until the server stops: the code is new at every start.
 Notes for both ways:
 
 - The server stops when you log out of the Raspberry Pi. To keep it running, start it in ``tmux``.
-- If the FlashTool cannot be opened on Linux, your user may not have access to serial ports. On Raspberry Pi OS and Debian,
-  ``sudo usermod -aG dialout $USER`` gives it. Then log out and in again.
+- If the FlashTool cannot be opened on Linux, your user may not have access to serial ports. See step 2 of :doc:`installation`.
 - Backups are saved on the computer with the FlashTool, in ``lenz-encoder-backups`` in the home folder.
 
 
