@@ -54,7 +54,7 @@ To get started,
    import lenz_flashtool as lenz
 
    lenz.init_logging('flashtool.log', logging.INFO, logging.DEBUG)
-   with lenz.FlashTool(port_description_prefixes=('XR21V')) as ft:
+   with lenz.FlashTool(port_description_prefixes=('XR21V',)) as ft:
        ft.biss_read_snum()
 
 **Output**:
