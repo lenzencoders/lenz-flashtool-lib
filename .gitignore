@@ -16,3 +16,4 @@ update_version.py
 .github
 .vscode/
 .DS_Store
+docs/_build/
