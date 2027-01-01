@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>LENZ encoder</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside>
+  <div class="who"><img id="logo" src="logo.svg" alt="LENZ"><b id="device">Encoder</b></div>
+</aside>
+<main>
+  <form id="login" method="post" action="/login">
+    <label for="code">Access code</label>
+    <input id="code" name="code" required autofocus autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20" aria-describedby="code-note">
+    <button class="primary">Open</button>
+    <p id="code-note">The code is in the terminal in which the server was started. It is new at every start.</p>
+    <p id="wrong" role="alert" hidden>This code is wrong. Try again.</p>
+  </form>
+</main>
+</body>
+</html>

@@ -9,17 +9,20 @@ r'''
 HTTP server behind ``lenz-flashtool-cli server``.
 
 It serves one page, six JSON routes that read, and eleven that change something in the FlashTool, the encoder or the
-backups, to this computer only.
+backups. Only this computer can open it, unless ``--lan`` is given. Then other devices need an access code.
 
 Author:
     LENZ ENCODERS, 2020-2026
 '''
 import argparse
+import errno
 import json
 import logging
 import os
+import socket
 import socketserver
 import tempfile
+import time
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +31,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import parse_qs, urlsplit
 
 from .. import __version__
+from .access import AccessCode, network_urls
 from .backups import DEFAULT_FOLDER, BackupError, BackupFolder
 from .client import BANKS, MODES, DamagedReplyError, NoEncoderError, NoReplyError, ReadError
 from .console import EventLog, events_in_terminal, print_error, print_start
@@ -38,6 +42,7 @@ from .settings import DIRECTIONS, OFFSETS, RESOLUTIONS, NotSavedError, OldFirmwa
 logger = logging.getLogger(__name__)
 
 HOST = '127.0.0.1'
+_ALL_NETWORKS = '0.0.0.0'
 DEFAULT_PORT = 8420
 _STATIC_DIR = Path(__file__).parent / 'static'
 _STATIC_FILES = {
@@ -61,25 +66,49 @@ _ERROR_CODES = {
     NotUpdatedError: 'not_updated',
     NoBootloaderError: 'no_bootloader',
 }
+_LOGIN_PAGE = _STATIC_DIR / 'login.html'
+_LOGIN_FILES = ('/style.css', '/logo.svg', '/icon.svg')  # they are shown before the code is known
+_WRONG_CODE_TIME = 1  # slows down guessing
+_PORT_CHECK_TIME = 0.3
 _MAX_REQUEST_SIZE = 1000
 _MAX_FIRMWARE_SIZE = 1_000_000  # 60 pages are about 280 kB
 
 
 class EncoderServer(ThreadingHTTPServer):
-    """Serves the page for one encoder session."""
+    """
+    Serves the page for one encoder session.
+
+    Args:
+        session: The encoder session.
+        port: The web page port, or 0 for any free one.
+        access: If given, other devices in the network can open the page with this code.
+    """
 
     # On Windows this option would let two servers share one port
     allow_reuse_address = os.name != 'nt'
 
-    def __init__(self, session: EncoderSession, port: int = DEFAULT_PORT) -> None:
+    def __init__(self, session: EncoderSession, port: int = DEFAULT_PORT, access: Optional[AccessCode] = None) -> None:
         self.session = session
+        self.access = access
         self.events = EventLog()
-        super().__init__((HOST, port), _Handler)
+        super().__init__((_ALL_NETWORKS if access else HOST, port), _Handler)
 
     def server_bind(self) -> None:
+        # macOS lets a local server and one for all networks share a port. Then localhost shows one of them only
+        port = self.server_address[1]
+        if port and self._is_used(port):
+            raise OSError(errno.EADDRINUSE, os.strerror(errno.EADDRINUSE))
         # HTTPServer would look up this computer's network name, which can take seconds
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
+
+    @staticmethod
+    def _is_used(port: int) -> bool:
+        try:
+            socket.create_connection((HOST, port), timeout=_PORT_CHECK_TIME).close()
+        except OSError:
+            return False
+        return True
 
     @property
     def url(self) -> str:
@@ -94,7 +123,12 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_error(HTTPStatus.FORBIDDEN)
             return
         path, query = urlsplit(self.path).path, parse_qs(urlsplit(self.path).query)
-        if path in _STATIC_FILES:
+        if not self._has_access() and path not in _LOGIN_FILES:
+            if path == '/':
+                self._send(HTTPStatus.OK, _LOGIN_PAGE.read_bytes(), 'text/html; charset=utf-8')
+            else:
+                self.send_error(HTTPStatus.UNAUTHORIZED)
+        elif path in _STATIC_FILES:
             name, content_type = _STATIC_FILES[path]
             self._send(HTTPStatus.OK, (_STATIC_DIR / name).read_bytes(), content_type)
         elif path == '/api/version':
@@ -120,6 +154,12 @@ class _Handler(BaseHTTPRequestHandler):
         # Browsers name the sending page in Origin, so other websites cannot do any of this
         if not self._is_own_host() or self.headers.get('Origin') != f'http://{self.headers["Host"]}':
             self.send_error(HTTPStatus.FORBIDDEN)
+            return
+        if self.server.access and self.path == '/login':
+            self._log_in(self.server.access)
+            return
+        if not self._has_access():
+            self.send_error(HTTPStatus.UNAUTHORIZED)
             return
         session = self.server.session
         actions: Dict[str, Callable[[], None]] = {
@@ -155,6 +195,32 @@ class _Handler(BaseHTTPRequestHandler):
             action()
             return session.flashtool
         self._send_reading(act)
+
+    def _has_access(self) -> bool:
+        access = self.server.access
+        return access is None or access.is_cookie(self.headers.get('Cookie'), self.server.server_port)
+
+    def _log_in(self, access: AccessCode) -> None:
+        try:
+            size = int(self.headers.get('Content-Length', 0))
+            if not 0 < size <= _MAX_REQUEST_SIZE:
+                raise ValueError('Wrong size')
+            code = parse_qs(self.rfile.read(size).decode()).get('code', [''])[0]
+        except ValueError:
+            self.send_error(HTTPStatus.BAD_REQUEST)
+            return
+        if access.is_code(code):
+            logger.info('Access code accepted: %s', self.client_address[0])
+            self.send_response(HTTPStatus.SEE_OTHER)
+            self.send_header('Set-Cookie', access.cookie(self.server.server_port))
+            self.send_header('Location', '/')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
+        logger.warning('Wrong access code: %s', self.client_address[0])
+        time.sleep(_WRONG_CODE_TIME)
+        page = _LOGIN_PAGE.read_bytes().replace(b'role="alert" hidden', b'role="alert"')
+        self._send(HTTPStatus.FORBIDDEN, page, 'text/html; charset=utf-8')
 
     def _send_bank(self, query: Dict[str, List[str]]) -> None:
         try:
@@ -224,7 +290,10 @@ class _Handler(BaseHTTPRequestHandler):
         return value
 
     def _is_own_host(self) -> bool:
-        # A foreign host name means that another website points its own domain at this server
+        # A foreign host name means that another website points its own domain at this server. With an access code
+        # this does not help it, because browsers send the cookie only to the name under which the code was typed
+        if self.server.access:
+            return 'Host' in self.headers
         return self.headers.get('Host') in (f'{name}:{self.server.server_port}' for name in ('localhost', HOST))
 
     def _send_reading(self, read: Callable[[], Any]) -> None:
@@ -253,11 +322,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     """Runs the ``server`` command and returns its exit code."""
     parser = argparse.ArgumentParser(
         prog='lenz-flashtool-cli server',
-        description='Show all parameters of the connected encoder in a web page on this computer.',
+        description='Show all parameters of the connected encoder in a web page.',
     )
     parser.add_argument('--demo', action='store_true', help='use a simulated encoder, no FlashTool needed')
     parser.add_argument('--port', type=int, default=DEFAULT_PORT, help='web page port (default: %(default)s)')
     parser.add_argument('--no-browser', action='store_true', help='do not open the browser')
+    parser.add_argument('--lan', action='store_true',
+                        help='let other devices in the network open the page with an access code; does not open the browser')
     args = parser.parse_args(argv)
 
     if not args.demo:
@@ -267,15 +338,19 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 
 def _serve(session: EncoderSession, backups: Path, args: argparse.Namespace) -> int:
+    access = AccessCode() if args.lan else None
     try:
-        server = EncoderServer(session, args.port)
+        server = EncoderServer(session, args.port, access)
     except (OSError, OverflowError) as e:
         print_error(f'Cannot use port {args.port}: {e}\nIs the page already running? If not, try --port {args.port + 1}')
         return 1
 
     with server, events_in_terminal(server.events):
-        print_start(server.url, backups, simulated=args.demo)
-        if not args.no_browser:
+        if access:
+            print_start(network_urls(server.server_port) or [server.url], backups, args.demo, access.code)
+        else:
+            print_start([server.url], backups, args.demo)
+        if not (args.no_browser or args.lan):
             webbrowser.open(server.url)
         try:
             server.serve_forever()

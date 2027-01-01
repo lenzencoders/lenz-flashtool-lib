@@ -19,7 +19,7 @@ import logging
 import sys
 import time
 from pathlib import Path
-from typing import Deque, Dict, Iterator, List, TextIO, Tuple
+from typing import Deque, Dict, Iterator, List, Optional, Sequence, TextIO, Tuple
 
 from .. import __version__
 from ..utils.banner import print_banner, use_colour
@@ -47,13 +47,14 @@ def _write(text: str, stream: TextIO) -> None:
     print(text, file=stream, flush=True)
 
 
-def print_start(url: str, backups: Path, simulated: bool) -> None:
-    """Prints the LENZ banner, the address of the page and what is worth knowing before opening it."""
+def print_start(urls: Sequence[str], backups: Path, simulated: bool, code: Optional[str] = None) -> None:
+    """Prints the LENZ banner, the addresses of the page, its access code and what is worth knowing before opening it."""
     out = sys.stdout
     print_banner('Encoder web page' + (' (demo)' if simulated else ''), __version__)
     folder = str(backups).replace(str(Path.home()), '~', 1)
     rows: List[Tuple[str, str]] = [
-        ('Page', _paint(url, _LINK, out)),
+        *((('' if i else 'Page'), _paint(url, _LINK, out)) for i, url in enumerate(urls)),
+        *([('Code', _paint(code, TermColors.BOLD, out)), ('Network', 'open to other devices, not encrypted')] if code else []),
         ('FlashTool', 'simulated' if simulated else 'connects when the page opens'),
         ('Backups', 'temporary, deleted at the end' if simulated else folder),
         ('Stop', 'Ctrl+C'),

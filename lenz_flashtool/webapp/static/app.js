@@ -112,6 +112,7 @@ async function get(path, options) {
   } catch {
     throw new ReadingError('server');
   }
+  if (response.status === 401) location.reload(); // the server was started again: it asks for its new access code
   if (response.status === 404) throw new ReadingError('old_server'); // the page is read from disk, the server's code is not
   const type = response.headers.get('Content-Type') ?? '';
   if (!type.startsWith('application/json')) throw new ReadingError('unknown', { detail: `HTTP ${response.status}` });

@@ -11,12 +11,15 @@ Tests for the encoder web page: frames, decoding, session and HTTP server. No ha
 Author:
     LENZ ENCODERS, 2020-2025
 '''
+import contextlib
+import http.client
 import io
 import json
 import logging
 import re
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,8 +36,10 @@ from lenz_flashtool.flashtool.uart import UartCmd
 from lenz_flashtool.testing import SimulatedEncoder, SimulatedPort, sample_firmware
 from lenz_flashtool.webapp import client as client_module
 from lenz_flashtool.webapp import firmware as firmware_module
+from lenz_flashtool.webapp import server as server_module
 from lenz_flashtool.webapp import session as session_module
 from lenz_flashtool.webapp import settings as settings_module
+from lenz_flashtool.webapp.access import AccessCode, network_urls
 from lenz_flashtool.webapp.backups import BackupError, BackupFolder
 from lenz_flashtool.webapp.client import DamagedReplyError, EncoderClient, NoEncoderError, NoReplyError, ReadError
 from lenz_flashtool.webapp.console import EventLog, events_in_terminal, print_start
@@ -579,8 +584,8 @@ class TestFlashTool:
 def serve():
     servers = []
 
-    def start(port):
-        server = EncoderServer(session_with(port), port=0)
+    def start(port, access=None):
+        server = EncoderServer(session_with(port), port=0, access=access)
         threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
         servers.append(server)
         return f'http://127.0.0.1:{server.server_port}'
@@ -588,6 +593,143 @@ def serve():
     for server in servers:
         server.shutdown()
         server.server_close()
+
+
+class TestAccessCode:
+    """``server --lan``: other devices need the code from the terminal."""
+
+    @pytest.fixture(autouse=True)
+    def no_waiting(self, monkeypatch):
+        monkeypatch.setattr(server_module, '_WRONG_CODE_TIME', 0)
+
+    @staticmethod
+    def request(url, method, path, body=None, **headers):
+        """Unlike urllib, this does not follow redirects."""
+        connection = http.client.HTTPConnection(url[len('http://'):], timeout=5)
+        try:
+            connection.request(method, path, body, headers)
+            response = connection.getresponse()
+            return response.status, response.headers, response.read()
+        finally:
+            connection.close()
+
+    def log_in(self, url, code, **headers):
+        return self.request(url, 'POST', '/login', urllib.parse.urlencode({'code': code}), **{'Origin': url, **headers})
+
+    def test_nothing_is_served_without_the_code(self, serve):
+        port = SimulatedPort()
+        commands = commands_sent_to(port)
+        url = serve(port, AccessCode())
+        status, _, page = self.request(url, 'GET', '/')
+        assert status == 200 and b'action="/login"' in page and b'app.js' not in page
+        for path in ('/app.js', '/api/version', '/api/registers', '/api/live', '/api/log', '/api/backups', '/nothing'):
+            assert self.request(url, 'GET', path)[0] == 401
+        for path in ('/api/reset', '/api/zero', '/api/firmware', '/api/channel', '/nothing'):
+            assert self.request(url, 'POST', path, b'{}', Origin=url)[0] == 401
+        for path in ('/style.css', '/logo.svg', '/icon.svg'):
+            assert self.request(url, 'GET', path)[0] == 200
+        assert commands == []
+
+    def test_code_opens_the_page(self, serve):
+        access = AccessCode()
+        url = serve(SimulatedPort(), access)
+        status, headers, _ = self.log_in(url, f' {access.code.upper()} ')
+        assert status == 303 and headers['Location'] == '/'
+        assert 'HttpOnly' in headers['Set-Cookie'] and 'SameSite=Strict' in headers['Set-Cookie']
+        assert access.code not in headers['Set-Cookie']
+        cookie = 'other=1; ' + headers['Set-Cookie'].split(';')[0]
+        assert b'app.js' in self.request(url, 'GET', '/', Cookie=cookie)[2]
+        assert self.request(url, 'GET', '/api/registers', Cookie=cookie)[0] == 200
+        assert self.request(url, 'POST', '/api/channel', b'{"channel": 1}', Cookie=cookie, Origin=url)[0] == 200
+
+    def test_wrong_code(self, serve, caplog):
+        url = serve(SimulatedPort(), AccessCode())
+        for code in ('', 'aaaa-aaa1', 'é'):
+            status, headers, page = self.log_in(url, code)
+            assert status == 403 and 'Set-Cookie' not in headers and b'role="alert">' in page
+        assert 'Wrong access code: 127.0.0.1' in caplog.text
+
+    @pytest.mark.parametrize('body', [b'', b'code=' + b'a' * 2000, b'\xff'])
+    def test_invalid_login(self, serve, body):
+        url = serve(SimulatedPort(), AccessCode())
+        assert self.request(url, 'POST', '/login', body, Origin=url)[0] == 400
+
+    @pytest.mark.parametrize('value', ['', 'wrong', '"é"', 'é'])
+    def test_wrong_cookie(self, value):
+        access = AccessCode()
+        assert not access.is_cookie(f'lenz_encoder_8420={value}', 8420)
+        assert not access.is_cookie(AccessCode().cookie(8420).split(';')[0], 8420)
+        assert not access.is_cookie(None, 8420)
+
+    def test_other_websites_cannot_use_the_cookie(self, serve):
+        access = AccessCode()
+        port = SimulatedPort()
+        url = serve(port, access)
+        cookie = self.log_in(url, access.code)[1]['Set-Cookie'].split(';')[0]
+        for origin in ({'Origin': 'http://example.com'}, {'Origin': 'null'}, {}):
+            assert self.request(url, 'POST', '/api/channel', b'{"channel": 1}', Cookie=cookie, **origin)[0] == 403
+        assert self.log_in(url, access.code, Origin='http://example.com')[0] == 403
+        assert port.channel == 2
+
+    def test_page_can_be_opened_by_name_and_address(self, serve):
+        url = serve(SimulatedPort(), AccessCode())
+        assert self.request(url, 'GET', '/', Host='raspberrypi.local:8420')[0] == 200
+
+    def test_only_this_computer_without_lan(self):
+        for access, address in ((None, '127.0.0.1'), (AccessCode(), '0.0.0.0')):
+            with EncoderServer(session_with(SimulatedPort()), 0, access) as server:
+                assert server.server_address[0] == address
+
+    def test_login_exists_only_with_lan(self, serve):
+        assert self.log_in(serve(SimulatedPort()), 'code')[0] == 404
+
+    @pytest.mark.parametrize('first, second', [(None, AccessCode()), (AccessCode(), None), (None, None)])
+    def test_two_servers_cannot_share_a_port(self, first, second):
+        with EncoderServer(session_with(SimulatedPort()), 0, first) as server:
+            with pytest.raises(OSError):
+                EncoderServer(session_with(SimulatedPort()), server.server_port, second)
+
+    def test_codes_are_new_and_easy_to_read(self):
+        codes = {AccessCode().code for _ in range(100)}
+        assert len(codes) == 100
+        assert all(re.fullmatch('[2-9a-hjkmnp-z]{4}-[2-9a-hjkmnp-z]{4}', code) for code in codes)
+
+    @pytest.mark.parametrize('by_name, by_route, shown', [
+        (['127.0.1.1'], '192.168.1.50', ['192.168.1.50']),                # Raspberry Pi OS
+        (['127.0.0.1', '10.0.90.200'], '240.0.0.2', ['10.0.90.200']),     # macOS with a VPN
+        (['192.168.1.50'], '192.168.1.50', ['192.168.1.50']),
+        (OSError(), OSError(), []),                                       # no network
+    ])
+    def test_addresses(self, monkeypatch, by_name, by_route, shown):
+        def result(value):
+            if isinstance(value, OSError):
+                raise value
+            return value
+
+        class Probe:
+            def connect(self, _):
+                result(by_route)
+
+            def getsockname(self):
+                return by_route, 1
+        monkeypatch.setattr('socket.gethostname', lambda: 'raspberrypi.fritz.box')
+        monkeypatch.setattr('socket.gethostbyname_ex', lambda name: (name, [], result(by_name)))
+        monkeypatch.setattr('socket.socket', lambda *_: contextlib.nullcontext(Probe()))
+        assert network_urls(8420) == [f'http://{host}:8420' for host in [*shown, 'raspberrypi.local']]
+
+    def test_terminal_shows_the_code(self, capsys):
+        print_start(['http://192.168.1.50:8420', 'http://raspberrypi.local:8420'], Path('backups'), False, 'abcd-2345')
+        output = capsys.readouterr().out
+        assert 'http://192.168.1.50:8420' in output and 'http://raspberrypi.local:8420' in output and 'abcd-2345' in output
+
+    @pytest.mark.parametrize('options, opened', [(['--lan'], []), ([], [True])])
+    def test_command(self, monkeypatch, capsys, options, opened):
+        calls = []
+        monkeypatch.setattr('webbrowser.open', lambda url: calls.append(True))
+        monkeypatch.setattr(EncoderServer, 'serve_forever', lambda self: None)
+        assert server_module.main(['--demo', '--port', '0', *options]) == 0
+        assert calls == opened
+        assert ('Code' in capsys.readouterr().out) == bool(options)
 
 
 def test_cli_starts_the_server_without_a_flashtool(monkeypatch, capsys):
@@ -1358,7 +1500,7 @@ class TestTerminal:
         monkeypatch.setenv('NO_COLOR', no_color)
         monkeypatch.setenv('TERM', 'xterm-256color')
         monkeypatch.setattr('sys.stdout.isatty', lambda: is_terminal, raising=False)
-        print_start('http://localhost:8420', Path.home() / 'lenz-encoder-backups', simulated=False)
+        print_start(['http://localhost:8420'], Path.home() / 'lenz-encoder-backups', simulated=False)
         output = capsys.readouterr().out
         assert ('\033[' in output) == coloured
         assert 'http://localhost:8420' in output and '~' in output
@@ -1366,7 +1508,7 @@ class TestTerminal:
     def test_terminal_with_an_old_code_page(self, monkeypatch):
         out = io.TextIOWrapper(io.BytesIO(), encoding='cp1252')
         monkeypatch.setattr('sys.stdout', out)
-        print_start('http://localhost:8420', Path('backups'), simulated=True)
+        print_start(['http://localhost:8420'], Path('backups'), simulated=True)
         session_with(TestSettings.port()).read_registers()
         out.seek(0)
         text = out.read()
