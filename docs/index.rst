@@ -1,3 +1,6 @@
+.. meta::
+   :description: Python library, command line and web page for LENZ BiSS C encoders: read the angle, change settings, calibrate and update the firmware with the LENZ FlashTool.
+
 lenz-flashtool
 ==============
 

@@ -57,6 +57,7 @@ docs = [
     "pydata-sphinx-theme",
     "sphinx-design",
     "sphinx-autodoc-typehints",
+    "sphinx-copybutton",
 ]
 
 [project.urls]

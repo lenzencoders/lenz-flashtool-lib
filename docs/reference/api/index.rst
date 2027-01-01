@@ -1,3 +1,6 @@
+.. meta::
+   :description: Overview of the Python API of lenz-flashtool: FlashTool class, BiSS registers, signal processing, utilities and testing.
+
 Python API
 ==========
 

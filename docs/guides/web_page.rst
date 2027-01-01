@@ -1,3 +1,6 @@
+.. meta::
+   :description: The local web page of lenz-flashtool: live encoder angle, settings, backups and firmware updates in the browser, without writing code.
+
 .. _web-page:
 
 Web page

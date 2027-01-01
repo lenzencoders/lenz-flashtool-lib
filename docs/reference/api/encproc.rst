@@ -1,3 +1,6 @@
+.. meta::
+   :description: Python API of lenz_flashtool.encproc: encoder signal processing, compensation tables and harmonic analysis.
+
 Signal processing
 =================
 

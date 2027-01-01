@@ -24,8 +24,10 @@ extensions = [
     'sphinx.ext.autodoc',
     'sphinx.ext.napoleon',
     'sphinx_autodoc_typehints',
+    'sphinx_copybutton',
     'sphinx_design',
     'biss_tables',  # docs/_ext
+    'site_files',  # docs/_ext
 ]
 templates_path = ['_templates']
 exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store']
@@ -40,6 +42,9 @@ html_static_path = ['_static']
 html_css_files = ['custom.css']
 html_js_files = ['custom.js']
 html_favicon = '_static/favicon.ico'
+html_baseurl = 'https://flashtool.lenzencoders.com/'  # for search engines
+html_show_sourcelink = False
+html_copy_source = False
 
 # Code highlighting (overridden by custom.css token colors)
 pygments_style = 'default'
@@ -50,13 +55,51 @@ html_theme_options = {
         'text': 'lenz-flashtool',
         'alt_text': 'lenz-flashtool',
     },
-    'navbar_start': ['navbar-logo'],
+    'navbar_start': ['navbar-logo', 'version'],  # version: docs/_templates
     'navbar_center': ['section-nav'],  # docs/_templates
     'navbar_end': ['theme-switcher', 'navbar-icon-links'],
     'use_edit_page_button': False,
-    'icon_links': [],
+    'icon_links': [
+        {'name': 'GitHub', 'url': 'https://github.com/lenzencoders/lenz-flashtool-lib', 'icon': 'fa-brands fa-github'},
+        {'name': 'PyPI', 'url': 'https://pypi.org/project/lenz-flashtool/', 'icon': 'fa-brands fa-python'},
+    ],
 }
 
 html_sidebars = {
     '**': ['globaltoc.html'],  # the whole tree, with the sections of the present page
+}
+
+# -- Old addresses -----------------------------------------------------------
+
+# The pages that were online until 2026, so that old links and search results still work.
+# old page: (new page, {old section: new page#section}). A section that is not listed keeps its name.
+site_redirects = {
+    'getting_started': ('start/quickstart', {
+        'what-is-lenz-flashtool': 'index#what-is-lenz-flashtool',
+        'about-lenz-encoders': 'index#about-lenz-encoders',
+        'contributing': 'help/contact#contributing',
+        'license': 'help/contact#license',
+        'contact': 'help/contact#contact',
+    }),
+    'installation': ('start/installation', {
+        'connecting-an-encoder': 'start/connecting',
+        'channel-2-lenz-encoder': 'start/connecting#channel-2-lenz-encoder',
+        'channel-1-reference-encoder': 'start/connecting#channel-1-reference-encoder',
+        'troubleshooting': 'help/troubleshooting',
+    }),
+    'usage': ('index#guides', {
+        'usage': 'index#guides',
+        'firmware-update': 'guides/firmware_update',
+        'calibration': 'guides/calibration',
+        'zeroing': 'guides/settings#zeroing',
+        'change-the-encoder-direction-sensing': 'guides/settings#change-the-encoder-direction-sensing',
+        'set-the-encoder-resolution-to-24-bits': 'guides/settings#set-the-encoder-resolution',
+    }),
+    'api': ('reference/api/library', {}),
+    'FlashTool': ('reference/api/flashtool', {}),
+    'BiSS': ('reference/api/biss', {}),
+    'EncProc': ('reference/api/encproc', {}),
+    'utils': ('reference/api/utils', {}),
+    'testing': ('reference/api/testing', {}),
+    'BiSS CLI': ('reference/api/cli', {}),
 }

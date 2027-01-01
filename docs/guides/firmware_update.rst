@@ -1,3 +1,6 @@
+.. meta::
+   :description: Update the firmware of a LENZ BiSS C encoder or of the FlashTool itself, with Python or from the command line.
+
 Firmware update
 ===============
 

@@ -1,3 +1,6 @@
+.. meta::
+   :description: Python examples that read a LENZ BiSS C encoder: serial number, firmware version, angle, logging to a CSV file and registers.
+
 Read data
 =========
 

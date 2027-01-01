@@ -1,3 +1,6 @@
+.. meta::
+   :description: Install lenz-flashtool with pip on Windows, Linux or macOS, and the XR21V1410 USB-UART driver for the LENZ FlashTool.
+
 Installation
 ============
 

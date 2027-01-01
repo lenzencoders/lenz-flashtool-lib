@@ -1,3 +1,6 @@
+.. meta::
+   :description: Handle errors in Python programs that use lenz-flashtool: port not found, port in use and no answer from the encoder.
+
 Errors in your program
 ======================
 

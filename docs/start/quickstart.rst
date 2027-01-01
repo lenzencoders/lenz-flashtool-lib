@@ -1,3 +1,6 @@
+.. meta::
+   :description: First steps with the LENZ FlashTool: read a BiSS C encoder in the browser, in the terminal or with a short Python program.
+
 Quick start
 ===========
 

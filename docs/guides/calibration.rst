@@ -1,3 +1,6 @@
+.. meta::
+   :description: Amplitude calibration of a LENZ encoder, and accuracy check against a reference encoder, with Python examples.
+
 Calibration and accuracy
 ========================
 

@@ -1,3 +1,6 @@
+.. meta::
+   :description: Python API of lenz_flashtool.utils: progress bar, terminal colors and plots.
+
 Utilities
 =========
 

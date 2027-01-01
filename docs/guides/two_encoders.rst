@@ -1,3 +1,6 @@
+.. meta::
+   :description: Use an encoder on channel 1 of the LENZ FlashTool, and read two BiSS C encoders at the same time with Python.
+
 Two encoders
 ============
 

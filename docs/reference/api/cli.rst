@@ -1,3 +1,6 @@
+.. meta::
+   :description: Python API of lenz_flashtool.biss.cli, the module behind the program lenz-flashtool-cli.
+
 Command line module
 ===================
 

@@ -1,3 +1,6 @@
+.. meta::
+   :description: BiSS commands of LENZ encoders, the error and warning bit, error flags and command states.
+
 BiSS commands and flags
 =======================
 

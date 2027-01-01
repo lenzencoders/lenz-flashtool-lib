@@ -233,8 +233,7 @@ code.literal,
     border-radius: 10px;
     padding: 1rem 1rem;
     margin: 1rem 0;
-    overflow-x: auto;
-    overflow-y: hidden;
+    overflow: hidden;
 }
 
 /* Override pygments.css's auto-generated `html[data-theme] .highlight`
@@ -250,9 +249,30 @@ html[data-theme="dark"] .highlight {
     font-size: 0.875rem;
     background: transparent;
     border: 0;
-    padding: 0;
+    padding: 0 0 2px;  /* room for the last line, which is a little higher than its line height */
     margin: 0;
-    overflow: visible;
+    overflow-x: auto;  /* long lines scroll sideways, the copy button stays */
+    overflow-y: hidden;  /* never a vertical scroll bar: the block is as high as its code */
+}
+
+/* Copy button: in the color of the code block, and always visible on touch screens */
+div.highlight button.copybtn {
+    top: 0.5rem;
+    right: 0.5rem;
+    background-color: var(--lenz-code-bg);
+}
+
+div.highlight button.copybtn:not(.success) {
+    color: var(--lenz-text-muted);
+}
+
+div.highlight button.copybtn:hover:not(.success) {
+    background-color: var(--lenz-border);
+    color: var(--lenz-text);
+}
+
+@media (hover: none) {
+    div.highlight button.copybtn { opacity: 1; }
 }
 
 /* --------------------------------------------------------------------------
@@ -466,6 +486,11 @@ article.bd-article {
     color: var(--lenz-text);
     font-size: 0.95rem;
     letter-spacing: -0.01em;
+}
+
+.bd-header .lenz-version {
+    font-size: 0.8125rem;
+    color: var(--lenz-text-muted);
 }
 
 /* --------------------------------------------------------------------------

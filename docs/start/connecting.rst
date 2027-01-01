@@ -1,3 +1,6 @@
+.. meta::
+   :description: Pinout of the 15-pin LENZ FlashTool socket, and wiring of IRS/MRS and SAB series BiSS C encoders and a reference encoder.
+
 .. _connecting-an-encoder:
 
 Connecting an encoder

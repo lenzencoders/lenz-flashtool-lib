@@ -1,3 +1,6 @@
+.. meta::
+   :description: Python API: all classes and functions that can be used directly after import lenz_flashtool.
+
 All public names
 ================
 

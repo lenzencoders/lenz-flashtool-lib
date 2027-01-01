@@ -1,3 +1,6 @@
+.. meta::
+   :description: Contact LENZ Encoders for support, and contribute to the lenz-flashtool library.
+
 Contact and contributing
 ========================
 

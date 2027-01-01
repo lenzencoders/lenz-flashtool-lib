@@ -1,3 +1,6 @@
+.. meta::
+   :description: All commands and options of lenz-flashtool-cli, the command line program for LENZ BiSS C encoders.
+
 Command line
 ============
 

@@ -1,3 +1,6 @@
+.. meta::
+   :description: Solve problems with the LENZ FlashTool: installation, driver, connection, encoder and firmware update.
+
 Troubleshooting
 ===============
 

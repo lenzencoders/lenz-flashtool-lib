@@ -1,3 +1,6 @@
+.. meta::
+   :description: Change the resolution, direction and zero position of a LENZ BiSS C encoder with Python, and check the result.
+
 Encoder settings
 ================
 
